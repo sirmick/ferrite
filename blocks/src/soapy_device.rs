@@ -194,8 +194,9 @@ pub struct SoapySourceParams {
     /// Driver-specific settings (`SoapySDRDevice_writeSetting`) — keys
     /// and values are passed through verbatim from
     /// `getSettingInfo`-discovered controls. Applied last so a setting
-    /// can override an earlier standard call if it overlaps. Restart-on-
-    /// change is the only update path today.
+    /// can override an earlier standard call if it overlaps. A change
+    /// restarts the source, except SDRplay's [`SDRPLAY_LIVE_SETTINGS`],
+    /// which are written to the streaming device.
     pub settings: BTreeMap<String, String>,
 }
 
@@ -472,12 +473,55 @@ pub struct RadioHandle {
     /// Probed once at open (each is a driver round trip, remote-able):
     /// the Soapy driver key, the hardware model (`RSPdx`, …) and whether
     /// SDRplay HDR mode is on — the inputs the readback's LNA ladder
-    /// lookup needs. Settings changes restart the source, so `hdr` can't
-    /// go stale.
+    /// lookup needs. `hdr_ctrl` isn't in [`SDRPLAY_LIVE_SETTINGS`] (it
+    /// restarts the source), so `hdr` can't go stale.
     driver_key: String,
     hardware_key: String,
     hdr: bool,
+    /// The `writeSetting` pairs in force — what open wrote plus every live
+    /// write since — so a live `settings` delta (always the whole map) can
+    /// be diffed down to the keys that actually moved.
+    settings: BTreeMap<String, String>,
     released: bool,
+}
+
+/// SDRplay `writeSetting` keys SoapySDRPlay3 pushes to a streaming device
+/// itself (`sdrplay_api_Update` when `streamActive`), so changing one needs
+/// no stream restart. `hdr_ctrl` (changes the LNA ladder the readback
+/// assumes) and `extref_ctrl` stay restart-scoped.
+const SDRPLAY_LIVE_SETTINGS: &[&str] = &[
+    "rfnotch_ctrl",
+    "dabnotch_ctrl",
+    "biasT_ctrl",
+    "agc_setpoint",
+    "iqcorr_ctrl",
+    "rfgain_sel",
+];
+
+/// The `writeSetting` pairs to issue to move `current` to `next` live, or
+/// `None` when that takes a restart: a key that isn't live-safe on this
+/// driver changed, or a key was removed (`writeSetting` can't unset).
+fn live_settings_writes(
+    driver_key: &str,
+    current: &BTreeMap<String, String>,
+    next: &serde_json::Map<String, serde_json::Value>,
+) -> Option<Vec<(String, String)>> {
+    if current.keys().any(|k| !next.contains_key(k)) {
+        return None;
+    }
+    let live = driver_has_inverted_gain(driver_key);
+    let mut writes = Vec::new();
+    for (key, value) in next {
+        let value = value.as_str()?;
+        if current.get(key).map(String::as_str) == Some(value) {
+            continue;
+        }
+        if !live || !SDRPLAY_LIVE_SETTINGS.contains(&key.as_str()) {
+            return None;
+        }
+        writes.push((key.clone(), value.to_string()));
+    }
+    Some(writes)
 }
 
 /// The radio keys [`RadioHandle::apply_live`] handles without a restart.
@@ -701,6 +745,7 @@ impl RadioHandle {
                 driver_key,
                 hardware_key,
                 hdr,
+                settings: params.settings.clone(),
                 released: false,
             },
             stream,
@@ -810,7 +855,32 @@ impl RadioHandle {
                 tracing::warn!(?err, enable = v, "live set_dc_offset_mode failed (ignored)");
             }
         }
+        if let Some(next) = obj.get("settings").and_then(serde_json::Value::as_object) {
+            let writes = live_settings_writes(&self.driver_key, &self.settings, next)
+                .ok_or_else(|| anyhow!("settings delta isn't live-applicable"))?;
+            for (key, value) in writes {
+                // Soft-fail like the open-time writes.
+                if let Err(err) = self.device.write_setting::<&str>(&key, &value) {
+                    tracing::warn!(?err, key, value, "live writeSetting failed (ignored)");
+                }
+                self.settings.insert(key, value);
+            }
+        }
         Ok(())
+    }
+
+    /// Whether a live delta's `settings` (if any) can be written without a
+    /// restart — see [`live_settings_writes`]. Checked before anything in
+    /// the delta is applied, so a restart-scoped key never half-applies.
+    pub(crate) fn settings_live_ok(
+        &self,
+        obj: &serde_json::Map<String, serde_json::Value>,
+    ) -> bool {
+        obj.get("settings").is_none_or(|v| {
+            v.as_object().is_some_and(|next| {
+                live_settings_writes(&self.driver_key, &self.settings, next).is_some()
+            })
+        })
     }
 
     /// Query the driver for its current state. Used by the server after
@@ -1013,4 +1083,60 @@ pub(crate) fn open_with_retry(args: &str) -> Result<Device> {
         }
     }
     Err(last_err.unwrap_or_else(|| anyhow!("Device::new failed for unknown reason")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn cur(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    fn next(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn sdrplay_notch_flip_is_live() {
+        let c = cur(&[("rfnotch_ctrl", "true"), ("dabnotch_ctrl", "true")]);
+        let n = next(json!({ "rfnotch_ctrl": "true", "dabnotch_ctrl": "false" }));
+        assert_eq!(
+            live_settings_writes("SDRplay", &c, &n),
+            Some(vec![("dabnotch_ctrl".into(), "false".into())]),
+            "only the moved key is written"
+        );
+    }
+
+    #[test]
+    fn unchanged_map_writes_nothing() {
+        let c = cur(&[("hdr_ctrl", "true")]);
+        let n = next(json!({ "hdr_ctrl": "true" }));
+        assert_eq!(live_settings_writes("sdrplay", &c, &n), Some(vec![]));
+    }
+
+    #[test]
+    fn restart_scoped_key_needs_restart() {
+        let c = cur(&[("hdr_ctrl", "true")]);
+        let n = next(json!({ "hdr_ctrl": "false" }));
+        assert_eq!(live_settings_writes("sdrplay", &c, &n), None);
+    }
+
+    #[test]
+    fn removed_key_needs_restart() {
+        let c = cur(&[("rfgain_sel", "0"), ("rfnotch_ctrl", "true")]);
+        let n = next(json!({ "rfnotch_ctrl": "true" }));
+        assert_eq!(live_settings_writes("sdrplay", &c, &n), None);
+    }
+
+    #[test]
+    fn other_drivers_restart() {
+        let c = cur(&[]);
+        let n = next(json!({ "biasT_ctrl": "true" }));
+        assert_eq!(live_settings_writes("rtlsdr", &c, &n), None);
+    }
 }

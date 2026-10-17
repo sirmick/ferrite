@@ -380,9 +380,11 @@ impl Block for SoapySource {
             return Ok(false);
         };
         const RECORD_KEYS: &[&str] = &["record_path", "record_max_seconds"];
-        if !obj
-            .keys()
-            .all(|k| RADIO_LIVE_KEYS.contains(&k.as_str()) || RECORD_KEYS.contains(&k.as_str()))
+        if !obj.keys().all(|k| {
+            RADIO_LIVE_KEYS.contains(&k.as_str())
+                || RECORD_KEYS.contains(&k.as_str())
+                || k == "settings"
+        }) || !self.radio.settings_live_ok(obj)
         {
             return Ok(false);
         }
