@@ -29,6 +29,16 @@ impl std::fmt::Display for CorpusFinding {
     }
 }
 
+/// Params blocks deserialize but deliberately keep out of their spec (it
+/// drives the UI's controls): construction-time hints the runtime
+/// overrides, or keys only the capture paths write.
+const CONSTRUCTION_ONLY_PARAMS: &[(&str, &str)] = &[
+    ("Channelizer", "input_rate_hz"),
+    ("FileIqSink", "rate_hz"),
+    ("FileIqSink", "center_freq_hz"),
+    ("FileIqSink", "write_sidecar"),
+];
+
 fn resolved_params(
     base: &serde_json::Value,
     patch: &serde_json::Value,
@@ -141,6 +151,36 @@ pub fn validate_corpus(flowgraphs_dir: &Path, repo_root: Option<&Path>) -> Vec<C
                 kind: "validate",
                 message: format!("{e:?}"),
             });
+        }
+
+        // Every param a block declares must be one its spec knows: serde
+        // drops unknown keys silently, so a renamed param (Channelizer
+        // `factor` → `output_rate_hz`) left presets running on the
+        // block's default — 96 kHz audio under a 48 kHz WAV header.
+        for (block_id, block) in &doc.blocks {
+            let Some(entry) = ferrite_blocks::registry::find(block.type_name.as_str()) else {
+                continue;
+            };
+            let spec = entry.spec();
+            let Some(params) = block.params.as_ref().and_then(serde_json::Value::as_object) else {
+                continue;
+            };
+            for key in params.keys() {
+                let construction_only = CONSTRUCTION_ONLY_PARAMS
+                    .iter()
+                    .any(|(t, k)| *t == block.type_name.as_str() && k == key);
+                if !construction_only && !spec.params.iter().any(|p| p.key == key.as_str()) {
+                    findings.push(CorpusFinding {
+                        slug: stem.clone(),
+                        kind: "param",
+                        message: format!(
+                            "block {block_id:?} ({}) sets {key:?}, which its spec doesn't \
+                             declare — the block ignores it",
+                            block.type_name
+                        ),
+                    });
+                }
+            }
         }
 
         if let Some(root) = repo_root {

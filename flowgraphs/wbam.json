@@ -50,8 +50,6 @@
       "placement": "node",
       "params": {
         "size": 16384,
-        "floor_dbfs": -100.0,
-        "ceil_dbfs": 0.0,
         "alpha": 0.3
       }
     },

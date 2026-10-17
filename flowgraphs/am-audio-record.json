@@ -21,9 +21,7 @@
       "params": {
         "input_rate_hz": 2400000.0,
         "freq_shift_hz": 0.0,
-        "factor": 10,
-        "num_taps": 161,
-        "cutoff_normalized": 0.01
+        "output_rate_hz": 240000.0
       }
     },
     "decim": {
