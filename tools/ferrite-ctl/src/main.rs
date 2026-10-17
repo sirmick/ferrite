@@ -353,8 +353,13 @@ enum Cmd {
     /// antenna / gain for the band + tune + start; `--secs N` then
     /// listens and prints what was decoded and a verdict.
     Listen {
-        /// Frequency (`454.3443M`).
-        freq: String,
+        /// Dial frequency (`454.3443M`). Omit with `--carrier`.
+        freq: Option<String>,
+        /// The signal's RF centre instead: the dial is derived so it lands
+        /// on the decoder's `rx_freq_hz` (1500 Hz for the fldigi data
+        /// modes) — `listen --carrier 14.0889M --preset rtty-45-170`.
+        #[arg(long)]
+        carrier: Option<String>,
         /// Preset slug (default: keep the running one).
         #[arg(long)]
         preset: Option<String>,
@@ -1424,6 +1429,7 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
         }
         Cmd::Listen {
             freq,
+            carrier,
             preset,
             antenna,
             gain,
@@ -1434,7 +1440,12 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
         } => {
             let v = server
                 .listen_op(mcp::ListenArgs {
-                    freq_hz: parse_si(&freq)?,
+                    freq_hz: match (&freq, &carrier) {
+                        (Some(f), _) => parse_si(f)?,
+                        (None, Some(_)) => 0.0,
+                        (None, None) => bail!("give a frequency or --carrier"),
+                    },
+                    carrier_hz: parse_si_opt(carrier.as_deref())?,
                     preset,
                     antenna,
                     gain_db: gain,

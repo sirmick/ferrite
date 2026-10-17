@@ -29,8 +29,15 @@ const MAX_RECORDS: usize = 20;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ListenReq {
-    /// Frequency to listen at, Hz (the dial, as `tune`).
+    /// Frequency to listen at, Hz (the dial, as `tune`). Omit when
+    /// giving `carrier_hz`.
+    #[serde(default)]
     pub freq_hz: f64,
+    /// Or: the signal's RF centre. The dial is derived after the preset
+    /// loads, so the signal lands on its decoder's `rx_freq_hz` (the
+    /// fldigi modes' 1500 Hz, CW's tone) — `tune --carrier`'s rule.
+    #[serde(default)]
+    pub carrier_hz: Option<f64>,
     /// Preset slug (`nbfm`, `ft8-ft8`, `dsd-fme`, …). Omit to keep the
     /// running receiver preset.
     #[serde(default)]
@@ -273,10 +280,11 @@ pub async fn post_listen(
     Json(req): Json<ListenReq>,
 ) -> Result<Json<Value>, AppError> {
     let by = caller(&headers);
-    if !(req.freq_hz.is_finite() && req.freq_hz > 0.0) {
+    let positive = |f: f64| f.is_finite() && f > 0.0;
+    if !positive(req.freq_hz) && !req.carrier_hz.is_some_and(positive) {
         return Err(AppError::bad_request(
             "LISTEN_REJECTED",
-            "freq_hz must be a positive frequency",
+            "give freq_hz (the dial) or carrier_hz (the signal's centre) as a positive frequency",
         ));
     }
     // 1. The radio: leave the analyzer only when asked to.
@@ -312,10 +320,21 @@ pub async fn post_listen(
             "that's the spectrum analyzer — listen needs a receiver preset",
         ));
     }
+    // The dial: given, or derived from the carrier under this preset.
+    let carrier = match req.carrier_hz {
+        Some(c) => Some(
+            state
+                .dial_for_carrier(c, None)
+                .await
+                .map_err(|e| AppError::bad_request("LISTEN_REJECTED", format!("{e:#}")))?,
+        ),
+        None => None,
+    };
+    let freq_hz = carrier.as_ref().map_or(req.freq_hz, |c| c.dial_hz);
     // 3. The front end: station row, then explicit overrides.
     let station = crate::station::load(&state.decoder_store());
     let row = if req.station.unwrap_or(true) {
-        station.band_for(req.freq_hz).cloned()
+        station.band_for(freq_hz).cloned()
     } else {
         None
     };
@@ -345,7 +364,7 @@ pub async fn post_listen(
     }
     // 4. Tune + run.
     state
-        .tune(req.freq_hz, None, None, false)
+        .tune(freq_hz, None, None, false)
         .await
         .map_err(|e| AppError::radio_or_bad_request("LISTEN_FAILED", &e))?;
     if state.status().await != PipelineStatus::Running {
@@ -357,7 +376,8 @@ pub async fn post_listen(
     let kinds = decode_kinds(&doc);
     let preset = state.loaded_slug().unwrap_or_else(|| doc.name.clone());
     let mut out = json!({
-        "freq_hz": req.freq_hz,
+        "freq_hz": freq_hz,
+        "carrier": carrier,
         "preset": preset,
         "loaded": loaded,
         "front_end": {
@@ -457,7 +477,7 @@ pub async fn post_listen(
             "id": format!("listen-{}", crate::capture::now_ms()),
             "tool": "listen",
             "by": by,
-            "params": { "freq_hz": req.freq_hz, "preset": out["preset"], "secs": secs },
+            "params": { "freq_hz": freq_hz, "carrier_hz": req.carrier_hz, "preset": out["preset"], "secs": secs },
             "result": { "decodes": out["decodes"]["count"], "by_kind": out["decodes"]["by_kind"] },
             "text": verdict,
         }),

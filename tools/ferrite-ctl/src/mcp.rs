@@ -966,8 +966,16 @@ pub struct DecodeArgs {
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct ListenArgs {
-    /// Frequency to listen at, Hz (the dial, as `tune`).
+    /// Frequency to listen at, Hz (the dial, as `tune`). Omit (0) when
+    /// giving `carrier_hz`.
+    #[serde(default)]
     pub freq_hz: f64,
+    /// Or the signal's RF centre, Hz: the dial is derived so it lands on
+    /// the preset decoder's `rx_freq_hz` (1500 Hz for the fldigi data
+    /// modes, the tone for CW). Use this for RTTY / PSK / Olivia / MT63 /
+    /// … — a signal you only know the RF frequency of.
+    #[serde(default)]
+    pub carrier_hz: Option<f64>,
     /// Preset slug (`nbfm`, `ft8-ft8`, `dsd-fme`, `rtl433-433`, …; see
     /// `list_presets`). Omit to keep the running receiver preset.
     #[serde(default)]
@@ -1771,7 +1779,8 @@ impl FerriteServer {
             .post_slow(
                 "/api/listen",
                 json!({
-                    "freq_hz": args.freq_hz, "preset": args.preset,
+                    "freq_hz": args.freq_hz, "carrier_hz": args.carrier_hz,
+                    "preset": args.preset,
                     "antenna": args.antenna, "gain_db": args.gain_db, "agc": args.agc,
                     "station": args.station, "secs": secs, "force": args.force,
                 }),
@@ -2788,7 +2797,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Listen at a frequency with a decoder, in one call: loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
+        description = "Listen at a frequency with a decoder, in one call: loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (give the dial as `freq_hz`, or — for the SSB data modes — the signal's RF centre as `carrier_hz` and the dial is derived from the decoder's `rx_freq_hz`; overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
     )]
     async fn listen(
         &self,
