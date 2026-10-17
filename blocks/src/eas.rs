@@ -56,6 +56,7 @@ pub struct EasDemod {
     warned_off_rate: bool,
     input_rate_hz: f64,
     events_out: Vec<u8>,
+    health: crate::health::DecodeHealth,
 }
 
 impl EasDemod {
@@ -71,6 +72,7 @@ impl EasDemod {
             warned_off_rate: false,
             input_rate_hz: f64::from(params.sample_rate_hz),
             events_out: Vec::new(),
+            health: crate::health::DecodeHealth::new(f64::from(params.sample_rate_hz)),
         })
     }
 
@@ -150,9 +152,11 @@ impl Block for EasDemod {
             return Ok(Work::new());
         }
 
+        self.health.level.push_real(src);
         self.decoder.push(src);
         for line in self.decoder.drain_lines() {
             tracing::info!(target: "decoder::eas", "{line}");
+            self.health.decodes += 1;
             // Raw SAME line + parsed header (originator, event + name,
             // FIPS locations, purge time, sender) when it parses.
             let mut rec = serde_json::json!({ "text": line });
@@ -168,6 +172,10 @@ impl Block for EasDemod {
         w.consumed[0] = consumed;
         drain_events_port(io, &mut self.events_out, &mut w);
         Ok(w)
+    }
+
+    fn health(&self) -> Option<serde_json::Value> {
+        Some(self.health.json(serde_json::Value::Null))
     }
 }
 

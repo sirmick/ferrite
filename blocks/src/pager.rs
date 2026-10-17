@@ -109,6 +109,10 @@ pub struct PagerDemod {
     /// Newline-delimited JSON pager records queued for the `events` port
     /// (→ `ui:pager` → DecoderStore).
     events_out: Vec<u8>,
+    /// Audio level + pages, with the POCSAG / FLEX split.
+    health: crate::health::DecodeHealth,
+    pocsag: u64,
+    flex: u64,
 }
 
 impl PagerDemod {
@@ -134,6 +138,9 @@ impl PagerDemod {
             warned_off_rate: false,
             input_rate_hz: f64::from(params.sample_rate_hz),
             events_out: Vec::new(),
+            health: crate::health::DecodeHealth::new(f64::from(params.sample_rate_hz)),
+            pocsag: 0,
+            flex: 0,
         })
     }
 
@@ -237,6 +244,7 @@ impl Block for PagerDemod {
         // independently. tracing requires `target:` to be a string
         // literal; we branch on the family rather than computing a
         // runtime string.
+        self.health.level.push_real(src);
         for d in &mut self.decoders {
             d.push(src);
             let lines = d.drain_lines();
@@ -247,6 +255,13 @@ impl Block for PagerDemod {
                 Decoder::Flex | Decoder::FlexNext => "FLEX",
                 _ => "POCSAG",
             };
+            let n = lines.len() as u64;
+            self.health.decodes += n;
+            if proto == "FLEX" {
+                self.flex += n;
+            } else {
+                self.pocsag += n;
+            }
             match d.kind() {
                 Decoder::Pocsag512 | Decoder::Pocsag1200 | Decoder::Pocsag2400 => {
                     for line in &lines {
@@ -294,6 +309,13 @@ impl Block for PagerDemod {
         }
 
         Ok(w)
+    }
+
+    fn health(&self) -> Option<serde_json::Value> {
+        Some(self.health.json(serde_json::json!({
+            "pocsag_cum": self.pocsag,
+            "flex_cum": self.flex,
+        })))
     }
 }
 

@@ -202,6 +202,55 @@ pub(crate) fn decoder_verdict(id: &str, h: &Value, secs: f64) -> Option<String> 
                 }
             }
         }
+        "EasDemod" => {
+            let dec = u(h, "decodes");
+            if dec > 0 {
+                format!("{id}: {dec} SAME headers{level}")
+            } else {
+                format!("{id}: no SAME header in {secs:.0} s — normal: EAS only sends during an alert or a test (the weekly test is Wednesdays){level}")
+            }
+        }
+        "AisDemod" => {
+            let (dec, sent) = (u(h, "decodes"), u(h, "sentences"));
+            if dec > 0 {
+                format!("{id}: {dec} AIS messages ({sent} sentences)")
+            } else if sent > 0 {
+                format!("{id}: {sent} AIS fragments but no complete message")
+            } else {
+                format!("{id}: no AIS frame passed CRC in {secs:.0} s — no vessel in range, or too weak / off-frequency")
+            }
+        }
+        "AdsbDemod" => {
+            let dec = u(h, "decodes");
+            if dec > 0 {
+                format!(
+                    "{id}: {dec} Mode S messages, {} aircraft{level}",
+                    u(h, "aircraft")
+                )
+            } else {
+                format!("{id}: no Mode S message in {secs:.0} s — too little gain (SDRplay: AGC or dial ≥ 59), the wrong antenna, or no traffic{level}")
+            }
+        }
+        "PagerDemod" => {
+            let dec = u(h, "decodes");
+            if dec > 0 {
+                format!(
+                    "{id}: {dec} pages (POCSAG {}, FLEX {}){level}",
+                    u(h, "pocsag"),
+                    u(h, "flex")
+                )
+            } else {
+                format!("{id}: no page decoded in {secs:.0} s — not a POCSAG / FLEX channel, off-centre, or too weak{level}")
+            }
+        }
+        "PacketDemod" => {
+            let dec = u(h, "decodes");
+            if dec > 0 {
+                format!("{id}: {dec} AX.25 frames ({} APRS){level}", u(h, "aprs"))
+            } else {
+                format!("{id}: no AX.25 frame in {secs:.0} s — a quiet channel (APRS beacons are minutes apart), or too weak{level}")
+            }
+        }
         "DmrDecode" => {
             let (syncs, lc) = (u(h, "syncs"), u(h, "lc_ok"));
             if syncs == 0 {
@@ -458,6 +507,37 @@ mod tests {
         assert!(decoder_verdict("ft8", &h, 30.0)
             .unwrap()
             .contains("no samples"));
+    }
+
+    #[test]
+    fn verdicts_for_the_multimon_and_vendored_decoders() {
+        let h = json!({"type": "EasDemod", "decodes": 0, "samples": 9, "input_dbfs": -20.0});
+        let v = decoder_verdict("eas", &h, 40.0).unwrap();
+        assert!(v.contains("normal") && v.contains("-20.0 dBFS"), "{v}");
+        let h = json!({"type": "AisDemod", "decodes": 0, "sentences": 0, "samples": 9});
+        assert!(decoder_verdict("ais", &h, 60.0)
+            .unwrap()
+            .contains("no AIS frame"));
+        let h = json!({"type": "AisDemod", "decodes": 3, "sentences": 4, "samples": 9});
+        assert!(decoder_verdict("ais", &h, 60.0)
+            .unwrap()
+            .contains("3 AIS messages"));
+        let h = json!({"type": "AdsbDemod", "decodes": 0, "aircraft": 0, "samples": 9});
+        assert!(decoder_verdict("adsb", &h, 30.0)
+            .unwrap()
+            .contains("too little gain"));
+        let h = json!({"type": "AdsbDemod", "decodes": 120, "aircraft": 4, "samples": 9});
+        assert!(decoder_verdict("adsb", &h, 30.0)
+            .unwrap()
+            .contains("4 aircraft"));
+        let h = json!({"type": "PagerDemod", "decodes": 5, "pocsag": 1, "flex": 4, "samples": 9});
+        assert!(decoder_verdict("pager", &h, 30.0)
+            .unwrap()
+            .contains("FLEX 4"));
+        let h = json!({"type": "PacketDemod", "decodes": 0, "aprs": 0, "samples": 9});
+        assert!(decoder_verdict("aprs", &h, 30.0)
+            .unwrap()
+            .contains("no AX.25"));
     }
 
     #[test]

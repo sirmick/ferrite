@@ -72,6 +72,9 @@ pub struct AdsbDemod {
     /// (every `ADSB_INPUT_RATE_HZ` samples) rather than flooding the
     /// events port every tick.
     samples_since_snap: u64,
+    /// IQ level + Mode S messages decoded; aircraft in the last snapshot.
+    health: crate::health::DecodeHealth,
+    aircraft: usize,
 }
 
 impl AdsbDemod {
@@ -88,6 +91,8 @@ impl AdsbDemod {
             input_rate_hz: f64::from(params.sample_rate_hz),
             events_out: Vec::new(),
             samples_since_snap: 0,
+            health: crate::health::DecodeHealth::new(f64::from(params.sample_rate_hz)),
+            aircraft: 0,
         })
     }
 
@@ -177,9 +182,11 @@ impl Block for AdsbDemod {
             return Ok(Work::new());
         }
 
+        self.health.level.push_iq(src);
         self.dec.push_iq(src);
         for line in self.dec.drain_lines() {
             tracing::info!(target: "decoder::adsb", "{line}");
+            self.health.decodes += 1;
         }
 
         // Throttled full-list snapshot for the `ui:adsb` view. dump1090
@@ -189,7 +196,9 @@ impl Block for AdsbDemod {
         self.samples_since_snap += consumed as u64;
         if self.samples_since_snap >= u64::from(ADSB_INPUT_RATE_HZ) {
             self.samples_since_snap = 0;
-            for a in self.dec.aircraft_snapshot() {
+            let list = self.dec.aircraft_snapshot();
+            self.aircraft = list.len();
+            for a in list {
                 AircraftSpot {
                     icao: a.icao,
                     flight: &a.flight,
@@ -226,6 +235,13 @@ impl Block for AdsbDemod {
         }
 
         Ok(w)
+    }
+
+    fn health(&self) -> Option<serde_json::Value> {
+        Some(
+            self.health
+                .json(serde_json::json!({ "aircraft": self.aircraft })),
+        )
     }
 }
 

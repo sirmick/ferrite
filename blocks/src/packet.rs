@@ -80,6 +80,10 @@ pub struct PacketDemod {
     /// UTF-8 newline-delimited JSON APRS spots queued for the `events`
     /// port (same transport as RDS / FT8 / ADS-B).
     events_out: Vec<u8>,
+    /// Audio level + frames decoded (any AX.25); `aprs` of them parsed
+    /// as APRS.
+    health: crate::health::DecodeHealth,
+    aprs: u64,
 }
 
 impl PacketDemod {
@@ -106,6 +110,8 @@ impl PacketDemod {
             warned_off_rate: false,
             input_rate_hz: f64::from(params.sample_rate_hz),
             events_out: Vec::new(),
+            health: crate::health::DecodeHealth::new(f64::from(params.sample_rate_hz)),
+            aprs: 0,
         })
     }
 
@@ -193,14 +199,17 @@ impl Block for PacketDemod {
         // lines from different decoders. All packet variants share
         // one tracing target since the leading "AFSK1200:"/"FSK9600:"
         // prefix already identifies the physical layer.
+        self.health.level.push_real(src);
         for d in &mut self.decoders {
             d.push(src);
             for line in d.drain_lines() {
+                self.health.decodes += 1;
                 // Text path unchanged (TNC2 form now that aprs_mode is
                 // on). Additionally parse APRS frames for the events
                 // port — non-APRS lines (FSK9600 raw, etc.) just don't
                 // match split_tnc2 and are text-only, as before.
                 if let Some((call, path, info)) = split_tnc2(&line) {
+                    self.aprs += 1;
                     let p = parse_aprs(info);
                     AprsSpot {
                         call,
@@ -239,6 +248,13 @@ impl Block for PacketDemod {
         }
 
         Ok(w)
+    }
+
+    fn health(&self) -> Option<serde_json::Value> {
+        Some(
+            self.health
+                .json(serde_json::json!({ "aprs_cum": self.aprs })),
+        )
     }
 }
 

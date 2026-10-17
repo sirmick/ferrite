@@ -65,6 +65,11 @@ pub struct AisDemod {
     events_out: Vec<u8>,
     /// Reassembles multi-sentence AIVDM messages and decodes them.
     asm: crate::decode_parse::AisAssembler,
+    /// Channel A level + complete messages; channel B's level and raw
+    /// sentence count ride alongside.
+    health: crate::health::DecodeHealth,
+    level_b: crate::health::LevelMeter,
+    sentences: u64,
 }
 
 impl AisDemod {
@@ -81,6 +86,9 @@ impl AisDemod {
             input_rate_hz: f64::from(params.sample_rate_hz),
             events_out: Vec::new(),
             asm: crate::decode_parse::AisAssembler::default(),
+            health: crate::health::DecodeHealth::new(f64::from(params.sample_rate_hz)),
+            level_b: crate::health::LevelMeter::new(f64::from(params.sample_rate_hz)),
+            sentences: 0,
         })
     }
 
@@ -180,14 +188,18 @@ impl Block for AisDemod {
             return Ok(Work::new());
         }
 
+        self.health.level.push_real(&ch_a[..n]);
+        self.level_b.push_real(&ch_b[..n]);
         self.dec.push_audio(&ch_a[..n], &ch_b[..n]);
         for line in self.dec.drain_lines() {
             tracing::info!(target: "decoder::ais", "{line}");
+            self.sentences += 1;
             // One record per complete message: raw sentence(s) as `text`
             // plus mmsi / position / name / callsign. A fragment waits
             // for its tail; a non-AIVDM line goes through raw.
             let is_aivdm = line.starts_with("!AIVDM") || line.starts_with("!AIVDO");
             if let Some(rec) = self.asm.push(&line) {
+                self.health.decodes += 1;
                 push_event_json(&mut self.events_out, &rec);
             } else if !is_aivdm {
                 push_event_json(&mut self.events_out, &serde_json::json!({ "text": line }));
@@ -199,6 +211,16 @@ impl Block for AisDemod {
         w.consumed[1] = n;
         drain_events_port(io, &mut self.events_out, &mut w);
         Ok(w)
+    }
+
+    // Inputs are FM-discriminator audio, so `input_dbfs` is the demod's
+    // output level, not RF strength — noise reads loud too. The counters
+    // are what tell silence apart: sentences = CRC-good frames.
+    fn health(&self) -> Option<serde_json::Value> {
+        Some(self.health.json(serde_json::json!({
+            "input_b_dbfs": self.level_b.dbfs(),
+            "sentences_cum": self.sentences,
+        })))
     }
 }
 

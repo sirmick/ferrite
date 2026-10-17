@@ -64,6 +64,42 @@ impl LevelMeter {
     }
 }
 
+/// The minimum a decoder reports: how loud its input is and how many
+/// things it decoded. Enough for "0 decodes" to say whether anything
+/// reached it at all (`samples_cum` 0), a quiet input, or a signal the
+/// decoder found nothing in. Counters end in `_cum` so `listen` diffs
+/// them over its window.
+#[derive(Debug, Clone)]
+pub struct DecodeHealth {
+    pub level: LevelMeter,
+    pub decodes: u64,
+}
+
+impl DecodeHealth {
+    /// `rate_hz` sets the level meter's ~1 s averaging window.
+    #[must_use]
+    pub fn new(rate_hz: f64) -> Self {
+        Self {
+            level: LevelMeter::new(rate_hz),
+            decodes: 0,
+        }
+    }
+
+    /// The health record, with decoder-specific fields merged in.
+    #[must_use]
+    pub fn json(&self, extra: serde_json::Value) -> serde_json::Value {
+        let mut h = serde_json::json!({
+            "input_dbfs": self.level.dbfs(),
+            "samples_cum": self.level.samples(),
+            "decodes_cum": self.decodes,
+        });
+        if let (Some(h), serde_json::Value::Object(extra)) = (h.as_object_mut(), extra) {
+            h.extend(extra);
+        }
+        h
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
