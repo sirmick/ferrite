@@ -390,11 +390,20 @@ pub(crate) fn hackrf_auto_split(dial_db: f64) -> (f64, f64, f64) {
 /// Apply the gain intent to the device. `manual` sets each named element
 /// directly (caps-driven per-stage control, any driver); `auto` uses the
 /// footgun-free split on HackRF or the driver's overall element elsewhere.
+/// SDRplay LNA state (`RFGR`) the gain dial implies: dial ≥ 27 → 0 (no
+/// attenuation), below that 27 − dial. The same split the driver's
+/// overall `setGain` makes with IFGR free; under AGC only this half is
+/// ours to set.
+pub(crate) fn sdrplay_rfgr_for_dial(dial_db: f64) -> f64 {
+    (27.0 - dial_db).clamp(0.0, 27.0).round()
+}
+
 pub(crate) fn apply_gain(
     device: &Device,
     dir: Direction,
     ch: usize,
     manual: bool,
+    agc: bool,
     gain_db: Option<f64>,
     elements: &BTreeMap<String, f64>,
 ) -> Result<()> {
@@ -410,7 +419,17 @@ pub(crate) fn apply_gain(
         return Ok(());
     };
     let driver = device.driver_key().unwrap_or_default();
-    if driver_is_hackrf(&driver) {
+    if agc && driver_has_inverted_gain(&driver) {
+        // AGC owns IFGR. An overall `setGain` here is refused for IFGR
+        // ("Not updating IFGR gain because AGC is enabled") and the
+        // driver dumps the whole reduction into the LNA state — RFGR 232,
+        // `Tuner_Gr OutOfRange`, a deaf receiver (seen opening the ADS-B
+        // preset with AGC on). Set only the LNA state the dial implies.
+        let rfgr = sdrplay_rfgr_for_dial(g);
+        device
+            .set_gain_element(dir, ch, "RFGR", rfgr)
+            .with_context(|| format!("set RFGR={rfgr} (AGC on, dial {g})"))?;
+    } else if driver_is_hackrf(&driver) {
         let (lna, vga, amp) = hackrf_auto_split(g);
         device
             .set_gain_element(dir, ch, "LNA", lna)
@@ -467,6 +486,8 @@ pub struct RadioHandle {
     gain_mode: String,
     gain_db: Option<f64>,
     gain_elements: BTreeMap<String, f64>,
+    /// AGC on — decides how a gain write lands (see [`apply_gain`]).
+    agc: bool,
     /// Opened through SoapyRemote (`driver=remote`). Decides release's
     /// leak-vs-unmake on a hung driver; see [`soapy_retry::is_remote_args`].
     pub(crate) is_remote: bool,
@@ -676,6 +697,7 @@ impl RadioHandle {
             dir,
             ch,
             gain_manual,
+            params.agc.unwrap_or(false),
             params.gain_db,
             &params.gain_elements,
         )
@@ -741,6 +763,7 @@ impl RadioHandle {
                 gain_mode: params.gain_mode.clone(),
                 gain_db: params.gain_db,
                 gain_elements: params.gain_elements.clone(),
+                agc: params.agc.unwrap_or(false),
                 is_remote: soapy_retry::is_remote_args(&params.args),
                 driver_key,
                 hardware_key,
@@ -801,6 +824,7 @@ impl RadioHandle {
             if let Err(err) = self.device.set_gain_mode(dir, ch, v) {
                 tracing::warn!(?err, agc = v, "live set_gain_mode failed (ignored)");
             }
+            self.agc = v;
             if !v {
                 gain_touched = true;
             }
@@ -835,6 +859,7 @@ impl RadioHandle {
                 dir,
                 ch,
                 manual,
+                self.agc,
                 self.gain_db,
                 &self.gain_elements,
             )
@@ -1099,6 +1124,15 @@ mod tests {
 
     fn next(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn rfgr_for_dial_matches_the_documented_split() {
+        assert_eq!(sdrplay_rfgr_for_dial(59.0), 0.0);
+        assert_eq!(sdrplay_rfgr_for_dial(27.0), 0.0);
+        assert_eq!(sdrplay_rfgr_for_dial(20.0), 7.0);
+        assert_eq!(sdrplay_rfgr_for_dial(25.0), 2.0);
+        assert_eq!(sdrplay_rfgr_for_dial(-200.0), 27.0, "clamped to the ladder");
     }
 
     #[test]

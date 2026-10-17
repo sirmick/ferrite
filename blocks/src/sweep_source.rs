@@ -75,6 +75,7 @@ impl SweepRadio for SoapySweepRadio {
                 dir,
                 self.channel,
                 false,
+                false,
                 Some(g),
                 &std::collections::BTreeMap::new(),
             )
