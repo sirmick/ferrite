@@ -35,7 +35,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use ferrite_runtime::SourceConfig;
+use ferrite_runtime::{AudioSplit, SourceConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
@@ -660,14 +660,34 @@ impl AppState {
     ) -> Result<CaptureJob, CaptureError> {
         let duration = req.duration_s.unwrap_or(10.0);
         validate_duration(duration)?;
-        if let Some(block) = self.audio_bridge_block_id().await {
+        // Demod in the browser (`balanced` / `browser` split on a preset
+        // that places it there) leaves no node audio to tee — only the
+        // channel IQ crosses. Pull the audio chain node-side for the
+        // recording (`audio_split = server`: same preset, same demod + NR
+        // the operator hears, still played in the browser) and put the
+        // split back afterwards.
+        let mut restore_split = None;
+        let mut bridge = self.audio_bridge_block_id().await;
+        let profile = self.get_profile().await;
+        if bridge.is_none() && profile.audio && profile.audio_split != AudioSplit::Server {
+            let mut server_side = profile.clone();
+            server_side.audio_split = AudioSplit::Server;
+            if self.apply_profile(server_side).await.is_ok() {
+                restore_split = Some(profile.audio_split);
+                bridge = self.audio_bridge_block_id().await;
+            }
+        }
+        if let Some(block) = bridge {
             // Record whatever is playing — a replayed sample or a test
             // tone included; the hardware guard is for the swap path
             // where a synthetic source would masquerade as RF.
             let out = self
                 .resolve_out(req.out, CaptureKind::Audio, req.freq_hz)
                 .await;
-            ensure_parent(&out).await?;
+            if let Err(e) = ensure_parent(&out).await {
+                self.restore_audio_split(restore_split).await;
+                return Err(e);
+            }
             let job = self
                 .captures()
                 .register(CaptureKind::Audio, &out, duration)
@@ -676,7 +696,7 @@ impl AppState {
             let freq_hz = req.freq_hz;
             tokio::spawn(async move {
                 run_live_capture(
-                    state,
+                    state.clone(),
                     job_id,
                     CaptureKind::Audio,
                     block,
@@ -685,9 +705,11 @@ impl AppState {
                     out,
                 )
                 .await;
+                state.restore_audio_split(restore_split).await;
             });
             return Ok(job);
         }
+        self.restore_audio_split(restore_split).await;
         let freq = req.freq_hz.ok_or_else(|| {
             CaptureError::Invalid(
                 "the running graph has no browser audio bridge to tee (headless preset); \
@@ -860,6 +882,21 @@ impl AppState {
             .iter()
             .find(|(_, b)| b.type_name == "WsBridgeTxF32")
             .map(|(id, _)| id.clone())
+    }
+
+    /// Undo an audio capture's temporary `audio_split = server` — only if
+    /// it is still in force (an operator who changed the split meanwhile
+    /// keeps their choice).
+    async fn restore_audio_split(&self, split: Option<AudioSplit>) {
+        let Some(split) = split else { return };
+        let mut profile = self.get_profile().await;
+        if profile.audio_split != AudioSplit::Server {
+            return;
+        }
+        profile.audio_split = split;
+        if let Err(e) = self.apply_profile(profile).await {
+            tracing::warn!(error = %format!("{e:#}"), "audio capture: restoring audio_split failed");
+        }
     }
 
     /// Refuse a preset-swapping capture that would silently tear down an

@@ -489,6 +489,20 @@ impl AppState {
         *self.inner.profile.write().await = new_profile;
     }
 
+    /// Set the profile and recompose the running graph under it — the
+    /// `PATCH /api/profile` transaction. Rolls the profile back when the
+    /// recompose fails, so later preset loads don't inherit a bad state.
+    pub async fn apply_profile(&self, profile: Profile) -> Result<()> {
+        let prev = self.get_profile().await;
+        self.set_profile(profile).await;
+        let current = self.get_flowgraph().await;
+        if let Err(e) = self.patch_flowgraph(current).await {
+            self.set_profile(prev).await;
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// Walk the current preset+source's node-half split and surface every
     /// `ui:<name>` sink with the `stream_id` env_split allocated for it.
     /// The client uses this to subscribe to the right frame streams

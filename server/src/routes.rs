@@ -1105,16 +1105,10 @@ pub async fn patch_profile(
     // profile back so subsequent preset loads don't carry forward the
     // bad state. (The `audio_split` cut is monotonic by construction and
     // can't itself create one, but the rollback stays as a guard.)
-    let prev = state.get_profile().await;
-    state.set_profile(profile.clone()).await;
-    let current = state.get_flowgraph().await;
-    if let Err(e) = state.patch_flowgraph(current).await {
-        state.set_profile(prev).await;
-        return Err(AppError::bad_request(
-            "PROFILE_APPLY_FAILED",
-            format!("{e:#}"),
-        ));
-    }
+    state
+        .apply_profile(profile.clone())
+        .await
+        .map_err(|e| AppError::bad_request("PROFILE_APPLY_FAILED", format!("{e:#}")))?;
     Ok(Json(profile))
 }
 
