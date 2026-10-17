@@ -34,8 +34,10 @@ use crate::device::DeviceCapabilities;
 ///   advertised filter ≤ rate — but only when the rate changed or the
 ///   existing BW is unset / `0` / wider-than-rate (so a center-only retune
 ///   isn't perturbed).
-/// - **Notch** (SDRplay only): set `rfnotch_ctrl` / `dabnotch_ctrl` from
-///   the tuned span, unless the caller changed that key in this patch.
+/// - **Notch** (SDRplay only): when the tuned span moves (centre or rate),
+///   set `rfnotch_ctrl` / `dabnotch_ctrl` from it, unless the caller changed
+///   that key in this patch. Other patches leave them — an override holds
+///   until the next retune.
 ///
 /// Writing an unchanged value is a no-op the caller's `shallow_source_delta`
 /// suppresses, so center-only retunes stay a hot apply and the notch only
@@ -106,12 +108,20 @@ pub fn apply(current: &SourceConfig, next: &mut SourceConfig, caps: &DeviceCapab
     // Case-insensitive: the opened device reports driver_key "SDRplay",
     // while the Soapy args string uses lowercase `driver=sdrplay` — match
     // either so the notch policy actually fires headless.
+    //
+    // Only when the span moves (centre or rate). Any other source patch —
+    // a snapshot arming `record_path`, a gain or antenna change — leaves
+    // the notches alone, so an operator's override holds until the next
+    // retune. (Re-deriving on every patch reverted it, and the revert's
+    // settings change restarted the stream under the snapshot, which then
+    // recorded nothing.)
     if caps.driver_key.eq_ignore_ascii_case("sdrplay") {
-        if let Some(center) = params.get("center_freq_hz").and_then(Value::as_f64) {
-            let rate = params
-                .get("sample_rate_hz")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
+        let center = params.get("center_freq_hz").and_then(Value::as_f64);
+        let rate_now = params.get("sample_rate_hz").and_then(Value::as_f64);
+        let span_moved =
+            center != cur_f64("center_freq_hz") || rate_now != cur_f64("sample_rate_hz");
+        if let Some(center) = center.filter(|_| span_moved) {
+            let rate = rate_now.unwrap_or(0.0);
             let desired = ferrite_sdr_tables::sdrplay_notch_settings(center, rate);
             let settings = params
                 .entry("settings")
@@ -819,6 +829,34 @@ mod tests {
             Some("true".into()),
             "explicit notch override must win"
         );
+    }
+
+    #[test]
+    fn apply_keeps_notch_override_until_retune() {
+        // Operator turned the DAB notch off at 300 MHz (where policy wants
+        // it on); a snapshot then arms `record_path` on the same span.
+        let current = src(serde_json::json!({
+            "sample_rate_hz": 2_000_000.0, "center_freq_hz": 300.0e6,
+            "settings": { "rfnotch_ctrl": "true", "dabnotch_ctrl": "false" }
+        }));
+        let mut next = src(serde_json::json!({
+            "sample_rate_hz": 2_000_000.0, "center_freq_hz": 300.0e6, "record_path": "/tmp/x",
+            "settings": { "rfnotch_ctrl": "true", "dabnotch_ctrl": "false" }
+        }));
+        apply(&current, &mut next, &sdrplay_caps());
+        assert_eq!(
+            notch(&next, "dabnotch_ctrl"),
+            Some("false".into()),
+            "a non-tuning patch must not revert the override"
+        );
+
+        // A retune hands the notch back to the policy.
+        let mut retuned = src(serde_json::json!({
+            "sample_rate_hz": 2_000_000.0, "center_freq_hz": 310.0e6,
+            "settings": { "rfnotch_ctrl": "true", "dabnotch_ctrl": "false" }
+        }));
+        apply(&current, &mut retuned, &sdrplay_caps());
+        assert_eq!(notch(&retuned, "dabnotch_ctrl"), Some("true".into()));
     }
 
     #[test]
