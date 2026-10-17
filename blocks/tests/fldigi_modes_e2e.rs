@@ -9,11 +9,10 @@
 //! RealF32Resamp → <fldigi block>
 //! ```
 //!
-//! The channelizer shift carries the tuning (= modulator offset − a
-//! small per-mode audio-sweet-spot bias, established by
-//! `fldigi_fullchain_probe`). Consequently the fldigi blocks need **no
-//! `rx_freq_hz`** — that crutch is gone; tuning lives in the RF domain
-//! where AutoTune owns it in production. The pangram gate
+//! The channelizer shift carries the tuning, the way an operator tunes:
+//! each recording's measured centre lands on the blocks' default
+//! `rx_freq_hz` (1500 Hz, [`FLDIGI_RX_FREQ_HZ`]) — one rule for every
+//! mode, no per-mode bias (`fldigi_sweetspot_probe` shows why). The pangram gate
 //! (`contains("QUICK BROWN FOX")`) is robust to lock-in garbage / case.
 //!
 //! 7 mandatory modes. `navtex` is `#[ignore]`d: it decodes nothing even
@@ -37,11 +36,11 @@ use common::{
 };
 use ferrite_blocks::block::{Block, BlockIo, InBuf, InputPort, OutputPort, PortMeta};
 use ferrite_blocks::{
-    Channelizer, ChannelizerParams, ContestiaDemod, ContestiaDemodParams, CwDemod, CwDemodParams,
-    DominoexDemod, DominoexDemodParams, Mt63Demod, Mt63DemodParams, NavtexDemod, NavtexDemodParams,
-    OliviaDemod, OliviaDemodParams, Psk31Demod, Psk31DemodParams, RealF32Resamp,
-    RealF32ResampParams, RttyDemod, RttyDemodParams, SsbDemod, SsbDemodParams, SsbModulator,
-    SsbModulatorParams, ThrobDemod, ThrobDemodParams,
+    estimate_center_hz, Channelizer, ChannelizerParams, ContestiaDemod, ContestiaDemodParams,
+    CwDemod, CwDemodParams, DominoexDemod, DominoexDemodParams, Mt63Demod, Mt63DemodParams,
+    NavtexDemod, NavtexDemodParams, OliviaDemod, OliviaDemodParams, Psk31Demod, Psk31DemodParams,
+    RealF32Resamp, RealF32ResampParams, RttyDemod, RttyDemodParams, SsbDemod, SsbDemodParams,
+    SsbModulator, SsbModulatorParams, ThrobDemod, ThrobDemodParams, FLDIGI_RX_FREQ_HZ,
 };
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -110,9 +109,10 @@ fn with_fldigi_capture<F: FnOnce()>(f: F) -> String {
 
 /// `FileAudioSource → SsbModulator → Channelizer(shift) → SsbDemod →
 /// RealF32Resamp → <fldigi block>`. Construct + run under the fldigi
-/// lock (modem creation touches C++ globals). `shift_hz` is
-/// `OFFSET − bias`; `bias` is the probe-found per-mode constant.
-fn decode(make: impl FnOnce() -> Box<dyn Block>, base: &str, shift_hz: f64) -> String {
+/// lock (modem creation touches C++ globals). The shift tunes the way an
+/// operator would: the recording's measured centre lands on the blocks'
+/// pinned carrier ([`FLDIGI_RX_FREQ_HZ`], 1500 Hz) — no per-mode bias.
+fn decode(make: impl FnOnce() -> Box<dyn Block>, base: &str) -> String {
     let _g = fldigi_guard();
     let rel = format!("sigidwiki/8000_mono/{base}.wav");
     assert!(
@@ -130,6 +130,20 @@ fn decode(make: impl FnOnce() -> Box<dyn Block>, base: &str, shift_hz: f64) -> S
     })
     .unwrap();
     let iq = pump_real_to_iq(&mut modu, &audio);
+
+    // Where the recording sits in audio: channel it unshifted and look.
+    let mut look = Channelizer::new(ChannelizerParams::new(IQ_RATE, OFFSET, A_RATE)).unwrap();
+    init_at(&mut look, IQ_RATE);
+    let centre = f64::from(
+        estimate_center_hz(
+            &pump_iq_to_iq(&mut look, &iq),
+            A_RATE as f32,
+            200.0,
+            3_500.0,
+        )
+        .expect("fixture has a signal"),
+    );
+    let shift_hz = OFFSET - (f64::from(FLDIGI_RX_FREQ_HZ) - centre);
 
     let mut ch = Channelizer::new(ChannelizerParams::new(IQ_RATE, shift_hz, A_RATE)).unwrap();
     init_at(&mut ch, IQ_RATE);
@@ -181,8 +195,8 @@ fn assert_pangram(got: &str, who: &str) {
     );
 }
 
-// Per-mode channelizer shift = OFFSET − bias (probe-established;
-// see fldigi_fullchain_probe). No fldigi rx_freq_hz anywhere.
+// Every mode is tuned the same way: signal centre on 1500 Hz audio,
+// the blocks' default carrier (`fldigi_sweetspot_probe`).
 
 #[test]
 fn rtty_demod_decodes_full_chain() {
@@ -190,7 +204,6 @@ fn rtty_demod_decodes_full_chain() {
         &decode(
             || Box::new(RttyDemod::new(RttyDemodParams::default()).unwrap()),
             "RTTY_170Hz_45.45bd",
-            OFFSET - 500.0,
         ),
         "RttyDemod",
     );
@@ -202,7 +215,6 @@ fn psk31_demod_decodes_full_chain() {
         &decode(
             || Box::new(Psk31Demod::new(Psk31DemodParams::default()).unwrap()),
             "BPSK31",
-            OFFSET,
         ),
         "Psk31Demod",
     );
@@ -214,7 +226,6 @@ fn olivia_demod_decodes_full_chain() {
         &decode(
             || Box::new(OliviaDemod::new(OliviaDemodParams::default()).unwrap()),
             "Olivia_8-500",
-            OFFSET,
         ),
         "OliviaDemod",
     );
@@ -226,7 +237,6 @@ fn contestia_demod_decodes_full_chain() {
         &decode(
             || Box::new(ContestiaDemod::new(ContestiaDemodParams::default()).unwrap()),
             "Contestia_8-500",
-            OFFSET,
         ),
         "ContestiaDemod",
     );
@@ -238,7 +248,6 @@ fn throb_demod_decodes_full_chain() {
         &decode(
             || Box::new(ThrobDemod::new(ThrobDemodParams::default()).unwrap()),
             "THROB4",
-            OFFSET,
         ),
         "ThrobDemod",
     );
@@ -250,7 +259,6 @@ fn mt63_demod_decodes_full_chain() {
         &decode(
             || Box::new(Mt63Demod::new(Mt63DemodParams::default()).unwrap()),
             "MT63-1000L",
-            OFFSET + 500.0,
         ),
         "Mt63Demod",
     );
@@ -274,14 +282,13 @@ fn dominoex_demod_decodes_full_chain() {
                 )
             },
             "DominoEX_16Bd",
-            OFFSET - 250.0,
         ),
         "DominoexDemod",
     );
 }
 
-/// The clip's tone pair sits at 1904/2104 Hz (centre 2004 Hz), so the
-/// bias moves it onto the modem's 1000 Hz default carrier. This was
+/// The clip's tone pair sits at 1904/2104 Hz (centre 2004 Hz); like
+/// every mode it is tuned onto the 1500 Hz carrier. This was
 /// `#[ignore]`d as "the lossy clip won't satisfy the FEC" until
 /// 2026-10-13: the real cause was the vendored navtex modem keeping its
 /// 11025 Hz bit timing after the shim set 8 kHz (see `navtex::restart`
@@ -293,7 +300,6 @@ fn navtex_demod_decodes_full_chain() {
         &decode(
             || Box::new(NavtexDemod::new(NavtexDemodParams::default()).unwrap()),
             "NAVTEX_SITOR-B",
-            OFFSET + 1004.0,
         ),
         "NavtexDemod",
     );

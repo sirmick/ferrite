@@ -30,7 +30,8 @@
     "rtty": {
       "type": "RttyDemod",
       "placement": "node",
-      "params": { "afc": true }
+      "params": { "afc": true,
+        "rx_freq_hz": 1500.0 }
     }
   },
   "wires": [

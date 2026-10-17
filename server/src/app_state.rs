@@ -2321,6 +2321,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_fldigi_data_preset_lands_the_carrier_on_1500_hz() {
+        // Each mode only decodes near its carrier, so `listen --carrier`
+        // must find the pinned 1500 Hz in every preset — not a missing
+        // value (refused) or a mode-specific hidden default.
+        for name in [
+            "rtty",
+            "psk31",
+            "olivia",
+            "contestia",
+            "throb",
+            "mt63",
+            "dominoex",
+        ] {
+            let st = AppState::new(repo_preset(name), test_source(), Duration::from_millis(5));
+            let t = st.dial_for_carrier(14_088_919.0, None).await.unwrap();
+            assert!(
+                (t.tone_hz - 1_500.0).abs() < 1e-9,
+                "{name}: tone {}",
+                t.tone_hz
+            );
+            assert!((t.dial_hz - 14_087_419.0).abs() < 1e-6, "{name}");
+        }
+    }
+
+    #[tokio::test]
     async fn carrier_tune_puts_the_carrier_on_the_decoder_tone() {
         // The cw preset: USB, CwDemod rx_freq_hz 700.
         let st = AppState::new(repo_preset("cw"), test_source(), Duration::from_millis(5));

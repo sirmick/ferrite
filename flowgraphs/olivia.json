@@ -132,7 +132,8 @@
       "type": "OliviaDemod",
       "placement": "node",
       "params": {
-        "afc": true
+        "afc": true,
+        "rx_freq_hz": 1500.0
       }
     }
   },

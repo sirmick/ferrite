@@ -138,7 +138,7 @@ pub use fldigi_modes::{
     ContestiaDemod, ContestiaDemodParams, CwDemod, CwDemodParams, DominoexDemod,
     DominoexDemodParams, FldigiAuto, FldigiAutoParams, Mt63Demod, Mt63DemodParams, NavtexDemod,
     NavtexDemodParams, OliviaDemod, OliviaDemodParams, Psk31Demod, Psk31DemodParams, RttyDemod,
-    RttyDemodParams, ThrobDemod, ThrobDemodParams,
+    RttyDemodParams, ThrobDemod, ThrobDemodParams, FLDIGI_RX_FREQ_HZ,
 };
 pub use fm_demod::{FmDemod, FmDemodParams};
 pub use fm_modulator::{FmModulator, FmModulatorParams};

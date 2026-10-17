@@ -94,7 +94,8 @@
       "type": "Psk31Demod",
       "placement": "node",
       "params": {
-        "afc": true
+        "afc": true,
+        "rx_freq_hz": 1500.0
       }
     },
     "audio_resamp": {

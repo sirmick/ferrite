@@ -265,6 +265,15 @@ const FLDIGI_OUT: &[PortSpec] = &[PortSpec {
     port_type: PortType::Events,
 }];
 
+/// Audio carrier every per-mode fldigi block centres on unless told
+/// otherwise. Pinned rather than left to each modem's own default:
+/// those differ (MT63 1000 Hz, RTTY / PSK / Throb / DominoEX 1500) and
+/// only decode within ~±100 Hz of it, while a pinned carrier decodes
+/// wherever it is set (`fldigi_sweetspot_probe`). One number means
+/// "put the signal centre on 1500 Hz audio" holds for every mode, and
+/// `tune` / `listen` with a carrier can compute the dial from it.
+pub const FLDIGI_RX_FREQ_HZ: f32 = 1_500.0;
+
 /// The two knobs every fldigi block carries (const so they can back a
 /// `&'static [ParamSpec]` via rvalue static promotion).
 const AFC_PARAM: ParamSpec = ParamSpec {
@@ -281,11 +290,26 @@ const RX_FREQ_PARAM: ParamSpec = ParamSpec {
         min: 0.0,
         max: 4_000.0,
         step: 1.0,
+        default: 1_500.0,
+        unit: "Hz",
+    },
+    reconfig_scope: ReconfigureScope::SelfBlock,
+    ai_notes: "Audio frequency the modem centres on (default 1500 Hz). Headless AFC can't search, so the signal's centre has to land here: `listen --carrier <RF centre>` / `tune --carrier <RF centre>` compute the dial from it. 0 = the modem's own default (varies by mode, ±100 Hz window).",
+};
+/// `FldigiAuto`'s carrier: unpinned by default — RSID locates the
+/// signal and the mode switch follows it.
+const AUTO_RX_FREQ_PARAM: ParamSpec = ParamSpec {
+    key: "rx_freq_hz",
+    label: "RX carrier",
+    kind: ParamKind::Range {
+        min: 0.0,
+        max: 4_000.0,
+        step: 1.0,
         default: 0.0,
         unit: "Hz",
     },
     reconfig_scope: ReconfigureScope::SelfBlock,
-    ai_notes: "Audio carrier the modem centres on. 0 = fldigi default (~1000 Hz). Headless AFC sig-search is inert, so point it at where the signal sits when AFC can't find it.",
+    ai_notes: "0 (default) = follow RSID: a detected burst carries the signal's frequency. Set only to pin the start mode's carrier.",
 };
 /// Sideband/polarity inversion — relevant to every FSK/MFSK family
 /// (RTTY, Olivia, Contestia, DominoEX, Throb, NAVTEX), not just RTTY.
@@ -337,7 +361,7 @@ macro_rules! fldigi_family {
                 Self {
                     $($field: $fdefault,)*
                     afc: true,
-                    rx_freq_hz: 0.0,
+                    rx_freq_hz: FLDIGI_RX_FREQ_HZ,
                     reverse: false,
                 }
             }
@@ -471,7 +495,7 @@ fldigi_family!(
         core.set("RTTYSHIFT", f64::from(shift_idx));
         Ok(())
     },
-    ai: "RTTY (Baudot/ITA2) via the curated fldigi rtty core; `baud`+`shift` are real params (45.45 Bd / 170 Hz = amateur standard). Tune so the two tones straddle the audio carrier; `reverse` if inverted. Output: `tail decoder --category fldigi`.",
+    ai: "RTTY (Baudot/ITA2) via the curated fldigi rtty core; `baud`+`shift` are real params (45.45 Bd / 170 Hz = amateur standard). Put the tone pair's centre on `rx_freq_hz` (1500 Hz): `listen --carrier <RF centre>` does it; `reverse` if inverted. Output: `tail decoder --category fldigi`.",
 );
 
 // ---------------------------------------------------------------------
@@ -625,7 +649,7 @@ impl Block for FldigiAuto {
                     ai_notes: "Mode decoded until an RSID burst is seen (a make_modem id, e.g. rtty45/psk31/olivia-8-500). RSID then switches it automatically.",
                 },
                 AFC_PARAM,
-                RX_FREQ_PARAM,
+                AUTO_RX_FREQ_PARAM,
             ],
             ai_notes: "Auto digital-mode decoder: fldigi RSID identifies the mode in-band and FldigiAuto rebuilds its internal modem to match — no preset/graph change. Use when the mode is unknown; per-mode blocks (RttyDemod, …) are for known-mode presets. Output: `tail decoder --category fldigi`; switches logged to decoder::rsid.",
         }
@@ -701,7 +725,7 @@ fldigi_family!(
         };
         Ok(format!("mt63-{bw}{suffix}"))
     },
-    ai: "MT63 (64-tone DBPSK, interleave+FEC) via the curated fldigi mt63 core. Several-second decode latency by design. Tune the block ~1500 Hz if AFC can't find it. Output: `tail decoder --category fldigi`.",
+    ai: "MT63 (64-tone DBPSK, interleave+FEC) via the curated fldigi mt63 core. Several-second decode latency by design. Put the signal centre on `rx_freq_hz` (1500 Hz) with `listen --carrier <RF centre>`. Output: `tail decoder --category fldigi`.",
 );
 
 // Olivia / Contestia: `tones` × `bandwidth`, composed to the discrete
@@ -829,7 +853,8 @@ fldigi_family!(
 #[cfg(test)]
 mod tests {
     use super::{
-        Mt63Demod, Mt63DemodParams, Psk31Demod, Psk31DemodParams, RttyDemod, RttyDemodParams,
+        FldigiAutoParams, Mt63Demod, Mt63DemodParams, Psk31Demod, Psk31DemodParams, RttyDemod,
+        RttyDemodParams, FLDIGI_RX_FREQ_HZ,
     };
     use crate::block::Block;
 
@@ -897,7 +922,12 @@ mod tests {
     fn psk31_default_afc_on() {
         let p = Psk31DemodParams::default();
         assert!(p.afc);
-        assert!(p.rx_freq_hz.abs() < 1e-6, "default rx_freq is 0 (AFC)");
+        assert!(
+            (p.rx_freq_hz - FLDIGI_RX_FREQ_HZ).abs() < 1e-6,
+            "per-mode blocks pin the 1500 Hz carrier"
+        );
+        // RSID locates the signal itself — it must not be pinned.
+        assert!(FldigiAutoParams::default().rx_freq_hz.abs() < 1e-6);
     }
 
     #[test]
