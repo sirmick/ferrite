@@ -551,13 +551,22 @@ pub fn sdrplay_lna_attenuation_db(
         .map(|&db| f64::from(db))
 }
 
-/// SDRplay hardware broadcast-notch passbands (Hz). The RF notch covers the
-/// AM **and** FM broadcast bands (two disjoint ranges); the DAB notch covers
-/// Band III. Fixed in hardware, locale-independent. Mirrors the rules in
+/// Where the SDRplay hardware notches actually attenuate (Hz) — their
+/// skirts, not the broadcast allocations they target. The RF notch covers
+/// AM **and** FM broadcast (two disjoint ranges); the DAB notch targets
+/// Band III. Fixed in hardware, locale-independent. Mirrors the text in
 /// `web/src/lib/controls/sdr-presets/sdrplay.json`.
-const AM_BCAST_HZ: (f64, f64) = (540_000.0, 1_700_000.0);
-const FM_BCAST_HZ: (f64, f64) = (88_000_000.0, 108_000_000.0);
-const DAB_BAND3_HZ: (f64, f64) = (170_000_000.0, 240_000_000.0);
+///
+/// Measured on an RSPdx 2026-10-17 (floor rise notch-off vs notch-on at
+/// fixed gain): the FM notch bites from ~80 MHz to past 130 MHz (airband
+/// 118–137 lost 5–8 dB, 137 MHz 4.5 dB, 144.39 MHz 3.4 dB); the DAB notch
+/// from ~150 MHz to ~245 MHz (NOAA 162.55 carrier −25 dB). Using the
+/// 88–108 / 170–240 allocations left the notch on across NOAA, AIS, marine
+/// VHF and airband. 2 m stays outside the FM range on purpose: a 3 dB cost
+/// there buys protection from broadcast-FM overload.
+const AM_NOTCH_HZ: (f64, f64) = (540_000.0, 1_700_000.0);
+const FM_NOTCH_HZ: (f64, f64) = (75_000_000.0, 140_000_000.0);
+const DAB_NOTCH_HZ: (f64, f64) = (145_000_000.0, 255_000_000.0);
 
 /// Half-open overlap test: `[span_lo, span_hi)` vs `[band_lo, band_hi)`.
 fn overlaps(span_lo: f64, span_hi: f64, band: (f64, f64)) -> bool {
@@ -566,8 +575,8 @@ fn overlaps(span_lo: f64, span_hi: f64, band: (f64, f64)) -> bool {
 
 /// Desired SDRplay notch settings for a tune, as `(writeSetting key,
 /// "true"/"false")` pairs. A notch is turned **off** (`"false"`) when the
-/// covered span `center ± rate/2` overlaps the band it would attenuate — so
-/// we can receive inside it — and left **on** (`"true"`) otherwise, where it
+/// covered span `center ± rate/2` overlaps the range it attenuates — so we
+/// can receive inside it — and left **on** (`"true"`) otherwise, where it
 /// only helps reject broadcast overload. Decided on the covered span, not
 /// just the centre. Values are strings to match the SoapySDR bool
 /// convention.
@@ -581,8 +590,8 @@ pub fn sdrplay_notch_settings(center_hz: f64, rate_hz: f64) -> [(&'static str, &
     let lo = center_hz - half;
     let hi = center_hz + half;
 
-    let in_rf = overlaps(lo, hi, AM_BCAST_HZ) || overlaps(lo, hi, FM_BCAST_HZ);
-    let in_dab = overlaps(lo, hi, DAB_BAND3_HZ);
+    let in_rf = overlaps(lo, hi, AM_NOTCH_HZ) || overlaps(lo, hi, FM_NOTCH_HZ);
+    let in_dab = overlaps(lo, hi, DAB_NOTCH_HZ);
 
     [
         ("rfnotch_ctrl", if in_rf { "false" } else { "true" }),
@@ -886,19 +895,42 @@ mod tests {
 
     #[test]
     fn notch_span_spill_into_fm_disables_rf() {
-        // Centre just below the FM band, but a wide span spills in.
-        let s = sdrplay_notch_settings(87_000_000.0, 4_000_000.0);
+        // Centre just below the FM notch's skirt, but a wide span spills in.
+        let s = sdrplay_notch_settings(74_000_000.0, 4_000_000.0);
         assert_eq!(s[0], ("rfnotch_ctrl", "false"), "wide span spills into FM");
     }
 
     #[test]
     fn notch_exact_upper_edge_is_outside() {
-        // Half-open: a span ending exactly at the band's lower edge is out.
-        let s = sdrplay_notch_settings(108_000_000.0, 0.0);
+        // Half-open: a zero-width span exactly at the range's upper edge is out.
+        let s = sdrplay_notch_settings(140_000_000.0, 0.0);
         assert_eq!(
             s[0],
             ("rfnotch_ctrl", "true"),
             "exact upper edge is outside"
         );
+    }
+
+    #[test]
+    fn notch_off_on_its_skirts() {
+        // The notches attenuate well outside the allocations they target
+        // (measured 2026-10-17), so receivers there run un-notched.
+        // NOAA Weather Radio / AIS — DAB notch cost the carrier 25 dB.
+        let s = sdrplay_notch_settings(162_550_000.0, 2_000_000.0);
+        assert_eq!(s, [("rfnotch_ctrl", "true"), ("dabnotch_ctrl", "false")]);
+        // Airband — FM notch skirt.
+        let s = sdrplay_notch_settings(121_500_000.0, 2_000_000.0);
+        assert_eq!(s, [("rfnotch_ctrl", "false"), ("dabnotch_ctrl", "true")]);
+        // NOAA APT satellites at 137 MHz.
+        let s = sdrplay_notch_settings(137_500_000.0, 2_000_000.0);
+        assert_eq!(s[0], ("rfnotch_ctrl", "false"));
+    }
+
+    #[test]
+    fn notch_fm_stays_on_at_2m() {
+        // 2 m APRS keeps the FM notch: ~3 dB of skirt loss buys protection
+        // from broadcast-FM overload.
+        let s = sdrplay_notch_settings(144_390_000.0, 2_000_000.0);
+        assert_eq!(s[0], ("rfnotch_ctrl", "true"));
     }
 }
