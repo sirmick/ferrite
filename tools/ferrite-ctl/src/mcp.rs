@@ -1412,6 +1412,10 @@ async fn patch_source_merge(
 // raw JSON the caller wants; the MCP wrappers `ok_json` it, the CLI
 // pretty-prints it.
 
+/// Longest one `await_events` call waits, seconds. Callers that need
+/// longer (the CLI waiting out a long capture) wait in slices.
+pub(crate) const AWAIT_MAX_S: f64 = 300.0;
+
 impl FerriteServer {
     pub(crate) fn from_http(http: Http) -> Self {
         Self {
@@ -1952,7 +1956,8 @@ impl FerriteServer {
     /// transcript segment lands" instead of polling.
     pub(crate) async fn await_op(&self, args: AwaitArgs) -> Result<Value, McpError> {
         let max = args.max.unwrap_or(1).max(1);
-        let timeout = Duration::from_secs_f64(args.timeout_s.unwrap_or(30.0).clamp(0.0, 300.0));
+        let timeout =
+            Duration::from_secs_f64(args.timeout_s.unwrap_or(30.0).clamp(0.0, AWAIT_MAX_S));
         let since = args.since_seq.unwrap_or(0);
         let include_retained = args.include_retained.unwrap_or(false);
         let filter = args.filter.clone().unwrap_or_default();

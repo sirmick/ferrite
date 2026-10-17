@@ -1755,23 +1755,32 @@ async fn capture(cmd: CaptureCmd, server: &FerriteServer, json: bool) -> Result<
     // Wait on the job's own record (`ferrite/state/jobs/<id>`) until it
     // leaves `running` — a subscription, not a poll — with a safety
     // ceiling past the duration. The retained record covers a job that
-    // finished before we subscribed.
+    // finished before we subscribed. One await is capped at
+    // AWAIT_MAX_S, so a longer capture waits in slices (a 20-min
+    // recording used to come back "running" after 5 min).
     let mut filter = serde_json::Map::new();
     filter.insert(
         "status".into(),
         serde_json::json!(["done", "failed", "interrupted"]),
     );
-    let v = server
-        .await_op(AwaitArgs {
-            kind: format!("jobs/{job_id}"),
-            max: Some(1),
-            timeout_s: Some(duration + 15.0),
-            since_seq: None,
-            include_retained: Some(true),
-            filter: Some(filter),
-        })
-        .await
-        .map_err(op_err)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs_f64(duration.max(0.0) + 15.0);
+    let v = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let v = server
+            .await_op(AwaitArgs {
+                kind: format!("jobs/{job_id}"),
+                max: Some(1),
+                timeout_s: Some(left.as_secs_f64().clamp(1.0, mcp::AWAIT_MAX_S)),
+                since_seq: None,
+                include_retained: Some(true),
+                filter: Some(filter.clone()),
+            })
+            .await
+            .map_err(op_err)?;
+        if v.pointer("/records/0").is_some() || left.as_secs_f64() <= mcp::AWAIT_MAX_S {
+            break v;
+        }
+    };
     match v.pointer("/records/0/data") {
         Some(job) => emit(job, json),
         None => {
