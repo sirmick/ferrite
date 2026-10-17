@@ -66,10 +66,13 @@ def build_recognizer() -> sherpa_onnx.OnlineRecognizer:
         num_threads=threads,
         provider="cpu",
         # Silence-gated segmentation — one transmission ≈ one final segment.
+        # rule3 caps an utterance at 20 s (same as the browser engine) so a
+        # talker who never pauses long enough — NOAA Weather Radio's
+        # synthesized voice — still lands finals instead of none for 5 min.
         enable_endpoint_detection=True,
         rule1_min_trailing_silence=2.4,
         rule2_min_trailing_silence=1.2,
-        rule3_min_utterance_length=300,
+        rule3_min_utterance_length=20,
     )
 
 
