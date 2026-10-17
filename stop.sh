@@ -22,8 +22,43 @@ for arg in "$@"; do
   esac
 done
 
+# Same defaults as run.sh. FERRITE_WEB_PORT is the old name for the UI port.
 FERRITE_AI_PORT="${FERRITE_AI_PORT:-10002}"
-FERRITE_WEB_PORT="${FERRITE_WEB_PORT:-10000}"
+FERRITE_UI_PORT="${FERRITE_UI_PORT:-${FERRITE_WEB_PORT:-12000}}"
+FERRITE_SHERPA_PORT="${FERRITE_SHERPA_PORT:-10003}"
+
+# PIDs listening on a TCP port. `ss` (iproute2) is always there; lsof often
+# isn't — relying on it alone left vite / ferrite-ai orphaned on boxes
+# without it, and the next run.sh died on EADDRINUSE.
+port_pids() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u | tr '\n' ' '
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -t -i :"$1" 2>/dev/null | tr '\n' ' '
+  fi
+}
+
+# Stop whatever owns `port` — by port rather than argv, so an editor or shell
+# sitting in tools/ferrite-ai (or any other node process) never matches.
+stop_port() {
+  local name=$1 port=$2 pids still
+  pids=$(port_pids "$port")
+  if [ -z "${pids// /}" ]; then
+    echo "[stop] no $name running"
+    return
+  fi
+  echo "[stop] terminating $name (pids: $pids)"
+  # shellcheck disable=SC2086
+  kill $pids 2>/dev/null || true
+  for _ in 1 2 3; do
+    sleep 1
+    still=$(port_pids "$port")
+    [ -z "${still// /}" ] && return
+  done
+  echo "[stop] force-killing $name (pids: $still)"
+  # shellcheck disable=SC2086
+  kill -9 $still 2>/dev/null || true
+}
 
 pids=$(pgrep -x ferrited || true)
 if [ -n "$pids" ]; then
@@ -44,69 +79,9 @@ else
   echo "[stop] no ferrited running"
 fi
 
-# ferrite-ai runs as `node ... index.ts` under an `npm start` wrapper.
-# Identify by the port it owns rather than by argv — `pgrep -f
-# tools/ferrite-ai` would also match an editor or shell pwd'd in that
-# directory. Requires lsof; if it's not installed, the user gets a
-# "not running" report and can kill manually.
-ai_pids=""
-if command -v lsof >/dev/null 2>&1; then
-  ai_pids=$(lsof -t -i :"$FERRITE_AI_PORT" 2>/dev/null || true)
-fi
-if [ -n "$ai_pids" ]; then
-  echo "[stop] terminating ferrite-ai (pids: $ai_pids)"
-  # shellcheck disable=SC2086
-  kill $ai_pids 2>/dev/null || true
-  for _ in 1 2 3; do
-    sleep 1
-    still=""
-    if command -v lsof >/dev/null 2>&1; then
-      still=$(lsof -t -i :"$FERRITE_AI_PORT" 2>/dev/null || true)
-    fi
-    [ -z "$still" ] && break
-  done
-  if command -v lsof >/dev/null 2>&1; then
-    remaining=$(lsof -t -i :"$FERRITE_AI_PORT" 2>/dev/null || true)
-    if [ -n "$remaining" ]; then
-      echo "[stop] force-killing ferrite-ai (pids: $remaining)"
-      # shellcheck disable=SC2086
-      kill -9 $remaining 2>/dev/null || true
-    fi
-  fi
-else
-  echo "[stop] no ferrite-ai running"
-fi
-
-# vite dev runs as `pnpm dev` → node → vite. Same as ferrite-ai, identify
-# by the port it owns rather than argv to avoid matching unrelated node
-# processes (editors, build watchers, etc).
-web_pids=""
-if command -v lsof >/dev/null 2>&1; then
-  web_pids=$(lsof -t -i :"$FERRITE_WEB_PORT" 2>/dev/null || true)
-fi
-if [ -n "$web_pids" ]; then
-  echo "[stop] terminating vite dev (pids: $web_pids)"
-  # shellcheck disable=SC2086
-  kill $web_pids 2>/dev/null || true
-  for _ in 1 2 3; do
-    sleep 1
-    still=""
-    if command -v lsof >/dev/null 2>&1; then
-      still=$(lsof -t -i :"$FERRITE_WEB_PORT" 2>/dev/null || true)
-    fi
-    [ -z "$still" ] && break
-  done
-  if command -v lsof >/dev/null 2>&1; then
-    remaining=$(lsof -t -i :"$FERRITE_WEB_PORT" 2>/dev/null || true)
-    if [ -n "$remaining" ]; then
-      echo "[stop] force-killing vite dev (pids: $remaining)"
-      # shellcheck disable=SC2086
-      kill -9 $remaining 2>/dev/null || true
-    fi
-  fi
-else
-  echo "[stop] no vite dev running"
-fi
+stop_port ferrite-ai "$FERRITE_AI_PORT"
+stop_port "vite dev" "$FERRITE_UI_PORT"
+stop_port sherpa-asr "$FERRITE_SHERPA_PORT"
 
 if [ "$restart_sdr" = 1 ] && systemctl list-unit-files sdrplay.service >/dev/null 2>&1; then
   echo "[stop] restarting sdrplay_apiService"
