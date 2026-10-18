@@ -176,22 +176,34 @@ template <class type> dspSeq<type>::~dspSeq() {
 	free(Data);
 }
 
+// ferrite: grow with realloc (as the original MT63 code did), keeping the
+// Len elements already held and zeroing the new tail. fldigi's version
+// did `Data = new type[...]`: it dropped the buffer's contents (and leaked
+// it, and paired new[] with the destructor's free()). Upstream feeds fixed
+// audio blocks, so a buffer grows once, while empty; our runtime hands
+// variable-size chunks, so dspQuadrSplit's carried-over Tap samples were
+// replaced by uninitialised memory whenever a larger chunk arrived — MT63
+// (phase-coherent sync) then decoded nothing, depending on the heap.
 template <class type> int dspSeq<type>::EnsureSpace(int ReqSpace)
 { 
 	if (ReqSpace <= Space) 
 		return 0;
-	Data = new type[ReqSpace * sizeof(type)];
-	if (Data == NULL) { 
+	type *grown = (type *)realloc(Data, ReqSpace * sizeof(type));
+	if (grown == NULL) { 
+		free(Data);
+		Data = NULL;
 		Space = Len = 0; 
 		return -1; 
 	}
+	memset((void *)(grown + Space), 0, (ReqSpace - Space) * sizeof(type));
+	Data = grown;
 	Space = ReqSpace; 
 	return 0; 
 }
 
 template <class type> void dspSeq<type>::Free(void)
 { 
-	delete [] Data; 
+	free(Data); // ferrite: realloc-owned (see EnsureSpace), like ~dspSeq
 	Data = NULL;
 	Space = Len = 0;
 }

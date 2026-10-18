@@ -114,6 +114,13 @@ fn with_fldigi_capture<F: FnOnce()>(f: F) -> String {
 /// pinned carrier ([`FLDIGI_RX_FREQ_HZ`], 1500 Hz) — no per-mode bias.
 fn decode(make: impl FnOnce() -> Box<dyn Block>, base: &str) -> String {
     let _g = fldigi_guard();
+    let audio = chain_audio(base);
+    feed(make(), &audio)
+}
+
+/// The fixture through the RX chain, tuned onto the pinned carrier —
+/// the audio a preset's fldigi block sees.
+fn chain_audio(base: &str) -> Vec<f32> {
     let rel = format!("sigidwiki/8000_mono/{base}.wav");
     assert!(
         sample_path(&rel).exists(),
@@ -164,9 +171,11 @@ fn decode(make: impl FnOnce() -> Box<dyn Block>, base: &str) -> String {
     })
     .unwrap();
     init_at(&mut rs, A_RATE);
-    let rx_audio = pump_real_to_real(&mut rs, &demod_audio);
+    pump_real_to_real(&mut rs, &demod_audio)
+}
 
-    let mut block = make();
+/// Run `block` over `rx_audio`; what it decoded.
+fn feed(mut block: Box<dyn Block>, rx_audio: &[f32]) -> String {
     with_fldigi_capture(|| {
         let mut idx = 0;
         while idx < rx_audio.len() {
@@ -375,4 +384,85 @@ fn cw_demod_decodes_real_recording_full_chain() {
         letters.len() >= 8,
         "expected a substantial CW decode from the real recording, got {got:?}"
     );
+}
+
+/// A preset swap builds the new graph before the old one is dropped, so
+/// the new modem is created while the previous one is still alive and
+/// the old one is destroyed after. The new one must still decode (live,
+/// dominoex → mt63 went silent until a daemon restart).
+#[test]
+fn modem_swap_leaves_the_new_modem_decoding() {
+    let _g = fldigi_guard();
+    let dom_audio = chain_audio("DominoEX_16Bd");
+    let mt_audio = chain_audio("MT63-1000L");
+    let mut old: Box<dyn Block> = Box::new(
+        DominoexDemod::new(DominoexDemodParams {
+            speed: 16.0,
+            reverse: true,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    init_at(old.as_mut(), A_RATE);
+    let first = feed_ref(old.as_mut(), &dom_audio);
+    assert_pangram(&first, "DominoexDemod (before the swap)");
+    let new: Box<dyn Block> = Box::new(Mt63Demod::new(Mt63DemodParams::default()).unwrap());
+    drop(old);
+    assert_pangram(&feed(new, &mt_audio), "Mt63Demod (after the swap)");
+}
+
+fn feed_ref(block: &mut dyn Block, rx_audio: &[f32]) -> String {
+    with_fldigi_capture(|| {
+        for chunk in rx_audio.chunks(2_048) {
+            let mut inputs = [InputPort {
+                name: "in",
+                meta: PortMeta::default(),
+                buf: InBuf::RealF32(chunk),
+            }];
+            let mut outputs: [OutputPort; 0] = [];
+            block
+                .process(&mut BlockIo {
+                    inputs: &mut inputs,
+                    outputs: &mut outputs,
+                })
+                .unwrap();
+        }
+    })
+}
+
+/// The runtime hands decoders variable-size chunks, and each larger one
+/// grows the modem's internal sample buffers mid-stream. fldigi's
+/// `dspSeq::EnsureSpace` dropped a buffer's contents on growth, so MT63
+/// (phase-coherent) decoded nothing in the daemon — or not, depending
+/// on what the heap held. Growing chunks must not matter.
+#[test]
+fn mt63_decodes_with_growing_chunks() {
+    let _g = fldigi_guard();
+    let audio = chain_audio("MT63-1000L");
+    let block = Mt63Demod::new(Mt63DemodParams::default()).unwrap();
+    let mut b: Box<dyn Block> = Box::new(block);
+    let mut sizes = Vec::new();
+    let (mut i, mut n) = (0, 1);
+    while i < audio.len() {
+        let take = n.min(audio.len() - i);
+        sizes.push((i, take));
+        i += take;
+        n = if n >= 4_096 { 3 } else { n * 2 + 1 }; // keep growing past every prior size
+    }
+    let text = with_fldigi_capture(|| {
+        for (start, len) in sizes {
+            let mut inputs = [InputPort {
+                name: "in",
+                meta: PortMeta::default(),
+                buf: InBuf::RealF32(&audio[start..start + len]),
+            }];
+            let mut outputs: [OutputPort; 0] = [];
+            b.process(&mut BlockIo {
+                inputs: &mut inputs,
+                outputs: &mut outputs,
+            })
+            .unwrap();
+        }
+    });
+    assert_pangram(&text, "Mt63Demod (growing chunks)");
 }
