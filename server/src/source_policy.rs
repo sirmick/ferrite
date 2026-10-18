@@ -199,6 +199,24 @@ pub struct TunePlan {
     pub chan_shift_hz: Option<f64>,
 }
 
+/// The IQ span (Hz) of a source that *replays a recording* — whose
+/// `center_freq_hz` is metadata, not an LO — or `None` for a real or
+/// synthesized radio. Retagging a replay's centre moves nothing, so a
+/// tune on one must shift the channelizer instead (or the channel stays
+/// put and the signal drifts out of it: replayed MT63 reached its decoder
+/// 60 dB down as filter leakage).
+#[must_use]
+pub fn replay_span_hz(source: &SourceConfig) -> Option<f64> {
+    let p = &source.params;
+    let f = |k: &str| p.get(k).and_then(Value::as_f64).filter(|r| *r > 0.0);
+    match source.type_name.as_str() {
+        // `output_rate_hz` defaults to 240 kS/s in the block.
+        "ModulatedFileSource" => Some(f("output_rate_hz").unwrap_or(240_000.0)),
+        "FileIqSource" => f("rate_hz_hint"),
+        _ => None,
+    }
+}
+
 /// Pure DC-spike dodge / keep-out / DC-guard math behind [`AppState::tune`].
 ///
 /// Given the target `freq_hz`, the per-driver `offset_ratio` (0 = no
@@ -857,6 +875,24 @@ mod tests {
         }));
         apply(&current, &mut retuned, &sdrplay_caps());
         assert_eq!(notch(&retuned, "dabnotch_ctrl"), Some("true".into()));
+    }
+
+    #[test]
+    fn replays_have_a_fixed_span_radios_do_not() {
+        let mfs = SourceConfig {
+            type_name: "ModulatedFileSource".into(),
+            params: serde_json::json!({ "center_freq_hz": 7.0e6 }),
+        };
+        assert_eq!(replay_span_hz(&mfs), Some(240_000.0));
+        let iq = SourceConfig {
+            type_name: "FileIqSource".into(),
+            params: serde_json::json!({ "rate_hz_hint": 2.0e6 }),
+        };
+        assert_eq!(replay_span_hz(&iq), Some(2.0e6));
+        assert_eq!(
+            replay_span_hz(&src(serde_json::json!({ "sample_rate_hz": 2.4e6 }))),
+            None
+        );
     }
 
     #[test]

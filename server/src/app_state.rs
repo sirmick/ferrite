@@ -1757,16 +1757,33 @@ impl AppState {
         // fast path (LO untouched, channelizer-only) avoids the source
         // restart a normal tune triggers (graph recompose + node-worker
         // reload, e.g. whisper — a ~20-30 s blackout).
-        let plan = crate::source_policy::plan_tune(
-            freq_hz,
-            span_hz,
-            offset_ratio,
-            keep_lo,
-            cur_src_center,
-            cur_rate,
-            chan.as_ref().map(|(_, rate)| *rate),
-            passband_hz,
-        );
+        let plan = if let Some(span) = crate::source_policy::replay_span_hz(&source) {
+            // A replay's centre is fixed: tune by moving the channel within
+            // the recording's span, never by retagging the centre.
+            let centre = cur_src_center.unwrap_or(0.0);
+            let half = span / 2.0 - chan.as_ref().map_or(0.0, |(_, r)| r / 2.0);
+            if (freq_hz - centre).abs() > half {
+                return Err(anyhow!(
+                    "{freq_hz:.0} Hz is outside the replayed recording ({centre:.0} Hz ± {half:.0} Hz)"
+                ));
+            }
+            crate::source_policy::TunePlan {
+                src_center_hz: None,
+                src_rate_hz: None,
+                chan_shift_hz: chan.as_ref().map(|_| freq_hz - centre),
+            }
+        } else {
+            crate::source_policy::plan_tune(
+                freq_hz,
+                span_hz,
+                offset_ratio,
+                keep_lo,
+                cur_src_center,
+                cur_rate,
+                chan.as_ref().map(|(_, rate)| *rate),
+                passband_hz,
+            )
+        };
 
         // Build the source-side delta from the plan (centre + rate).
         let mut src_delta = serde_json::Map::new();
