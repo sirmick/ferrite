@@ -130,7 +130,7 @@ impl Default for AudioNrParams {
             notch_enable: false,
             notch_taps: 64,
             notch_mu: 0.01,
-            notch_delay: 1,
+            notch_delay: notch::NotchStage::SPEECH_SAFE_DELAY,
 
             spectral_enable: false,
             spectral_method: SpectralMethod::Boll,
@@ -353,13 +353,13 @@ const COMMON_PARAMS: &[ParamSpec] = &[
         label: "Notch decorrelation delay",
         kind: ParamKind::Range {
             min: 1.0,
-            max: 16.0,
+            max: 64.0,
             step: 1.0,
-            default: 1.0,
+            default: 16.0,
             unit: "samples",
         },
         reconfig_scope: ReconfigureScope::SelfBlock,
-        ai_notes: "Samples of delay between the notch's input and its reference path. 1–2 decorrelates voice from the notch so speech survives.",
+        ai_notes: "Samples of delay (at 48 kHz) between the notch's input and its reference path. 16 (default) removes steady heterodynes yet keeps speech; 1–2 lets the notch predict — and cancel — the voice itself.",
     },
     ParamSpec {
         key: "spectral_enable",
