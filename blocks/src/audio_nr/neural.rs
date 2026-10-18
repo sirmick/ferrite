@@ -42,6 +42,18 @@ use nnnoiseless::DenoiseState;
 pub const NEURAL_FRAME_SIZE: usize = DenoiseState::FRAME_SIZE;
 /// Required input rate for RNNoise.
 pub const NEURAL_RATE_HZ: f64 = 48_000.0;
+/// RMS the network sees its input at (≈ −26 dBFS, ordinary speech
+/// level). RNNoise is trained on normally-levelled int16 speech; fed a
+/// weak HF signal at −70 dBFS it treated the voice as noise (word
+/// accuracy 0.21 vs 0.32 for the same audio 50 dB louder —
+/// `audio_nr_level_probe`). The stage scales each frame towards this
+/// level going in and back out, so its output tracks the input level.
+const NORM_TARGET_RMS: f32 = 0.05;
+/// Time constant of the input-level tracker the normaliser follows.
+const NORM_TAU_S: f32 = 1.0;
+/// Most the normaliser lifts (+60 dB) or cuts (−20 dB) the network's input.
+const NORM_MAX_GAIN: f32 = 1_000.0;
+const NORM_MIN_GAIN: f32 = 0.1;
 /// Tolerance around [`NEURAL_RATE_HZ`] within which we still engage
 /// the neural path. Wider than f32 epsilon because our rates come
 /// from channelizer arithmetic that lands a few ppm off.
@@ -66,6 +78,9 @@ pub struct NeuralStage {
     /// we drop that and emit zeros for the first frame instead of the
     /// garbage.
     warmup_frames: u32,
+    /// Smoothed mean-square of the input (0 = nothing seen yet) — the
+    /// level the input normaliser divides out.
+    level: f32,
 }
 
 impl NeuralStage {
@@ -91,6 +106,7 @@ impl NeuralStage {
             out_read: NEURAL_FRAME_SIZE, // empty on init
             frame_dry: [0.0; NEURAL_FRAME_SIZE],
             warmup_frames: 1,
+            level: 0.0,
         }
     }
 
@@ -115,6 +131,7 @@ impl NeuralStage {
         self.frame_filled = 0;
         self.out_read = NEURAL_FRAME_SIZE;
         self.warmup_frames = 1;
+        self.level = 0.0;
     }
 
     #[must_use]
@@ -142,9 +159,26 @@ impl NeuralStage {
 
             // When full, denoise → scale back → wet/dry mix → enqueue.
             if self.frame_filled == NEURAL_FRAME_SIZE {
+                // Normalise the network's input level (see NORM_TARGET_RMS).
+                #[allow(clippy::cast_precision_loss)]
+                let ms =
+                    self.frame_dry.iter().map(|v| v * v).sum::<f32>() / NEURAL_FRAME_SIZE as f32;
+                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                let a = 1.0
+                    - (-(NEURAL_FRAME_SIZE as f32) / (NORM_TAU_S * NEURAL_RATE_HZ as f32)).exp();
+                self.level = if self.level > 0.0 {
+                    self.level + a * (ms - self.level)
+                } else {
+                    ms
+                };
+                let g = (NORM_TARGET_RMS / self.level.max(1e-30).sqrt())
+                    .clamp(NORM_MIN_GAIN, NORM_MAX_GAIN);
+                for v in &mut self.frame_in {
+                    *v *= g;
+                }
                 let mut out = [0.0_f32; NEURAL_FRAME_SIZE];
                 self.inner.process_frame(&mut out, &self.frame_in);
-                let inv_scale = 1.0 / (i16::MAX as f32);
+                let inv_scale = 1.0 / (i16::MAX as f32 * g);
                 if self.warmup_frames > 0 {
                     // Emit zeros during warmup. Preserves 1:1 timing
                     // without leaking the denoiser's garbage frame.
