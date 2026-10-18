@@ -210,3 +210,58 @@ fn iq_sample_upmixed_produces_signal() {
         "ModulatedFileSource(iq) energy {p} != FileIqSource {p_ref} (ratio {ratio})"
     );
 }
+
+/// Level through the replay chain at the default 240 kS/s vs 48 kS/s,
+/// with SsbModulator alone as the reference. Replayed fldigi audio
+/// reached the decoder ~60 dB below the recording; find the stage.
+#[test]
+#[ignore = "measurement — run with --ignored --nocapture"]
+fn replay_level_by_stage() {
+    fn db_iq(x: &[Complex<f32>]) -> f64 {
+        let p: f64 = x.iter().map(|v| f64::from(v.norm_sqr())).sum::<f64>() / x.len().max(1) as f64;
+        (10.0 * p.max(1e-30).log10() * 10.0).round() / 10.0
+    }
+    fn db_re(x: &[f32]) -> f64 {
+        let p: f64 =
+            x.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>() / x.len().max(1) as f64;
+        (10.0 * p.max(1e-30).log10() * 10.0).round() / 10.0
+    }
+    let rel = "sigidwiki/8000_mono/MT63-1000L.wav";
+    let (audio, _) = common::load_audio(rel);
+    println!("\nrecording {} dBFS", db_re(&audio));
+    for rate in [48_000.0_f64, 240_000.0] {
+        let mut src = ModulatedFileSource::new(ModulatedFileSourceParams {
+            path: sample_path(rel),
+            kind: "audio".into(),
+            modulation: "ssb".into(),
+            sideband: "usb".into(),
+            offset_hz: OFFSET as f32,
+            deviation_hz: 5_000.0,
+            mod_depth: 0.7,
+            output_rate_hz: rate as f32,
+            rate_hz_hint: 8_000.0,
+            center_freq_hz: 0.0,
+            loop_playback: false,
+        })
+        .unwrap();
+        let iq = drain_source(&mut src);
+        let mut ch = Channelizer::new(ChannelizerParams::new(rate, OFFSET, A_RATE)).unwrap();
+        init_at(&mut ch, rate);
+        let chan = pump_iq_to_iq(&mut ch, &iq);
+        let mut sd = SsbDemod::new(SsbDemodParams {
+            sample_rate_hz: A_RATE as f32,
+            sideband: ferrite_blocks::Sideband::Usb,
+            audio_gain: 30.0,
+        })
+        .unwrap();
+        init_at(&mut sd, A_RATE);
+        let da = pump_iq_to_real(&mut sd, &chan);
+        println!(
+            "{:>4}k: source IQ {} dBFS → channel {} dBFS → demod(gain 30) {} dBFS",
+            rate / 1e3,
+            db_iq(&iq),
+            db_iq(&chan),
+            db_re(&da)
+        );
+    }
+}
