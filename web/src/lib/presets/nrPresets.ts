@@ -71,21 +71,22 @@ export const NR_PRESETS: readonly NrPreset[] = [
     id: 'ssb',
     label: 'ssb',
     title:
-      'HF SSB voice — neural NR plus an impulse blanker (static crashes) ' +
-      'and an adaptive notch (carrier heterodynes). Still no spectral.',
+      'HF SSB voice — neural NR plus an impulse blanker (static crashes), ' +
+      'AGC with the headroom weak HF needs. No notch: in front of the ' +
+      'neural stage it costs intelligibility, and neural removes steady ' +
+      'heterodynes itself. No spectral.',
     params: {
       deemph_enable: false,
       blanker_enable: true,
       blanker_threshold_db: 20,
-      notch_enable: true,
-      notch_mu: 0.01,
+      notch_enable: false,
       spectral_enable: false,
       neural_enable: true,
-      neural_attenuation_db: 18,
+      neural_attenuation_db: 24,
       agc_enable: true,
-      agc_target_dbfs: -6,
+      agc_target_dbfs: -12,
       agc_release_ms: 600,
-      agc_max_gain_db: 20,
+      agc_max_gain_db: 60,
     },
   },
   {
