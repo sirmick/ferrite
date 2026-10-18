@@ -423,3 +423,25 @@ fn ssb_chain_audio_response() {
         println!("iq {:>6.0} →{row}", iq_rate);
     }
 }
+
+/// SsbDemod alone: a complex tone at +f in 8 kHz IQ → audio level (USB).
+#[test]
+#[ignore = "measurement — run with --ignored --nocapture"]
+fn ssb_demod_response() {
+    let mut row = String::new();
+    for f in [
+        300.0, 700.0, 1_000.0, 1_500.0, 2_000.0, 2_500.0, 3_000.0, 3_500.0,
+    ] {
+        let iq: Vec<num_complex::Complex<f32>> = (0..16_000)
+            .map(|i| {
+                let ph = 2.0 * std::f64::consts::PI * f * i as f64 / A_RATE;
+                num_complex::Complex::new((0.1 * ph.cos()) as f32, (0.1 * ph.sin()) as f32)
+            })
+            .collect();
+        let a = demod(&iq, 1.0);
+        let tail = &a[a.len() / 2..];
+        let p: f64 = tail.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / tail.len() as f64;
+        row += &format!(" {:>4.0}:{:+5.1}", f, 10.0 * p.log10());
+    }
+    println!("SsbDemod (dB, relative) →{row}");
+}

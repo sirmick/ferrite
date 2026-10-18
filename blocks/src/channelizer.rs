@@ -19,9 +19,9 @@
 //!   per-sample phase increment. Cheap, drift-free over long runs,
 //!   no `sincosf()` syscall per sample.
 //! - The LPF + decimation is liquid's `firdecim_crcf` polyphase
-//!   engine with the same Hann-windowed-sinc taps the previous
-//!   hand-rolled implementation used (designed by the in-crate
-//!   `design_lpf` helper). Polyphase only computes the taps that
+//!   engine with Kaiser-windowed-sinc taps (the in-crate
+//!   `design_kaiser_lpf`), flat across 0.375 of the output rate and
+//!   ~70 dB down where aliases would land. Polyphase only computes the taps that
 //!   contribute to each output sample, so the per-output cost is
 //!   `num_taps / factor` multiplies instead of `num_taps`.
 //!
@@ -44,6 +44,11 @@ use crate::block::{
     Placement, PortSpec, PortType, ReconfigureScope, Work,
 };
 use crate::record::Recorder;
+
+/// Channel FIR length per unit of decimation (see `rebuild_for_input_rate`).
+const TAPS_PER_FACTOR: usize = 16;
+/// Kaiser β for the channel FIR: ~70 dB stopband.
+const KAISER_BETA: f64 = 6.0;
 
 /// Construction-time params.
 ///
@@ -197,11 +202,15 @@ impl Channelizer {
 
     /// (Re)build FIR + polyphase decim + chunk buffer for a new input
     /// rate. `factor = round(input / target_output)`, clamped to ≥ 1.
-    /// FIR is Kaiser-windowed-sinc sized `8·factor+1` with normalised
-    /// cutoff `0.4/factor` — leaves ~20 % transition below output
-    /// Nyquist. Called from both the constructor (initial sizing) and
-    /// from `Block::init` / `Block::update_rates` when the scheduler
-    /// reports a source-rate change.
+    /// FIR: Kaiser-windowed sinc, `TAPS_PER_FACTOR·factor+1` taps, −6 dB
+    /// at the output Nyquist — flat (±0.1 dB) to 0.375·output rate
+    /// (±3 kHz on an 8 kHz channel) and ≥ 70 dB down from 0.625·output
+    /// rate, where out-of-channel energy would alias back into that
+    /// band. (Was Hann, 8·factor+1, cutoff 0.4: −4 dB at 3 kHz, −9 at
+    /// 3.5 kHz — SSB voice dulled, wide data modes tilted.) Called from
+    /// both the constructor (initial sizing) and from `Block::init` /
+    /// `Block::update_rates` when the scheduler reports a source-rate
+    /// change.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn rebuild_for_input_rate(&mut self, input_rate_hz: f64) -> Result<()> {
         if !(input_rate_hz > 0.0 && self.target_output_rate_hz > 0.0) {
@@ -217,9 +226,9 @@ impl Channelizer {
                 .set_frequency(omega_for(self.freq_shift_hz, input_rate_hz));
             return Ok(());
         }
-        let num_taps = 8 * new_factor + 1;
-        let cutoff = 0.4 / new_factor as f32;
-        let taps = crate::decimator::design_lpf(num_taps, cutoff);
+        let num_taps = TAPS_PER_FACTOR * new_factor + 1;
+        let cutoff = 0.5 / new_factor as f32;
+        let taps = crate::decimator::design_kaiser_lpf(num_taps, cutoff, KAISER_BETA);
         // liquid's firdecim wants factor ≥ 2; factor=1 takes the
         // passthrough fast path in `process()` so the wrapper instance
         // is sized at max(2, factor) just to satisfy that invariant.
@@ -700,7 +709,7 @@ fn omega_for(freq_shift_hz: f64, input_rate_hz: f64) -> f32 {
 #[cfg(test)]
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 mod tests {
-    use super::{Channelizer, ChannelizerParams};
+    use super::{Channelizer, ChannelizerParams, TAPS_PER_FACTOR};
     use crate::block::{Block, BlockIo, InBuf, InputPort, OutBuf, OutputPort, PortMeta};
     use core::f32::consts::TAU;
     use num_complex::Complex;
@@ -734,8 +743,8 @@ mod tests {
         // 8 MS/s source, target 240 kHz channel → factor = round(8M/240k) = 33.
         let ch = Channelizer::new(ChannelizerParams::new(8_000_000.0, 0.0, 240_000.0)).unwrap();
         assert_eq!(ch.factor(), 33);
-        // FIR sizing tracks the derived factor (8*33 + 1).
-        assert_eq!(ch.taps().len(), 8 * 33 + 1);
+        // FIR sizing tracks the derived factor (16*33 + 1).
+        assert_eq!(ch.taps().len(), TAPS_PER_FACTOR * 33 + 1);
     }
 
     #[test]

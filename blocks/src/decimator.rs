@@ -327,10 +327,71 @@ pub(crate) fn design_lpf(num_taps: usize, cutoff: f32) -> Vec<f32> {
     h
 }
 
+/// Kaiser-windowed-sinc low-pass. `cutoff` is the −6 dB point as a
+/// fraction of the sample rate, `beta` the Kaiser shape (≈6 → ~70 dB
+/// stopband). Unit DC gain. Unlike [`design_lpf`]'s Hann window, Kaiser
+/// trades main-lobe width for sidelobe level explicitly, so a given tap
+/// budget buys a much sharper transition at the same rejection.
+pub(crate) fn design_kaiser_lpf(num_taps: usize, cutoff: f32, beta: f64) -> Vec<f32> {
+    use core::f64::consts::PI;
+    #[allow(clippy::cast_precision_loss)]
+    let m = (num_taps - 1) as f64 / 2.0;
+    let fc = f64::from(cutoff);
+    let i0_beta = bessel_i0(beta);
+    let mut h: Vec<f64> = (0..num_taps)
+        .map(|n| {
+            #[allow(clippy::cast_precision_loss)]
+            let k = n as f64 - m;
+            let ideal = if k.abs() < 1e-9 {
+                2.0 * fc
+            } else {
+                (2.0 * PI * fc * k).sin() / (PI * k)
+            };
+            let r = if m > 0.0 { k / m } else { 0.0 };
+            ideal * bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0_beta
+        })
+        .collect();
+    let sum: f64 = h.iter().sum();
+    for x in &mut h {
+        *x /= sum;
+    }
+    #[allow(clippy::cast_possible_truncation)]
+    h.into_iter().map(|x| x as f32).collect()
+}
+
+/// Modified Bessel function of the first kind, order 0 (power series;
+/// converges fast for the β ≤ ~15 a Kaiser window uses).
+fn bessel_i0(x: f64) -> f64 {
+    let (mut sum, mut term, q) = (1.0, 1.0, x * x / 4.0);
+    for k in 1..60 {
+        #[allow(clippy::cast_precision_loss)]
+        let kf = k as f64;
+        term *= q / (kf * kf);
+        sum += term;
+        if term < sum * 1e-16 {
+            break;
+        }
+    }
+    sum
+}
+
 #[cfg(test)]
 #[allow(clippy::cast_precision_loss)]
 mod tests {
-    use super::{design_lpf, Decimator, DecimatorParams};
+    use super::{design_kaiser_lpf, design_lpf, Decimator, DecimatorParams};
+
+    #[test]
+    fn kaiser_lpf_is_unit_gain_and_symmetric() {
+        let h = design_kaiser_lpf(161, 0.05, 6.0);
+        let sum: f32 = h.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-5);
+        for i in 0..h.len() / 2 {
+            assert!((h[i] - h[h.len() - 1 - i]).abs() < 1e-7);
+        }
+        // I0(0) = 1, I0(1) ≈ 1.2660658.
+        assert!((super::bessel_i0(0.0) - 1.0).abs() < 1e-12);
+        assert!((super::bessel_i0(1.0) - 1.266_065_877_752_008).abs() < 1e-12);
+    }
     use crate::block::{Block, BlockIo, InBuf, InputPort, OutBuf, OutputPort, PortMeta};
     use core::f32::consts::TAU;
     use num_complex::Complex;
