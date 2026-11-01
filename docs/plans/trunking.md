@@ -27,6 +27,16 @@ that was running.
 - **DMR** Capacity Max Net 9 (CC 464.4503), Capacity Plus (rest 460.6385),
   Connect Plus (454.3443).
 
+## Progress
+
+- **Stage 1 DONE** (edff538): `blocks/src/p25/`, oracle e2e on the fixture.
+- **Stage 2 DONE** (c61f662): `radio_mode` lease (analyzer + trunk share it;
+  preset *and* source restored on leave), `/api/trunk`, `trunk-p25` at
+  9.6 MS/s, CLI / MCP `trunk`. Live 2026-11-01: window 768.2–775.8 MHz,
+  CC 774.20625 (antenna A, gain 40) → 88 % TSBK CRC, full channel plan,
+  16 calls / 30 s with TG, source, Phase II slot, enc.
+- Next: stage 3 (channel bank) + 4 (dsd-fme voice pool).
+
 ## Stages
 
 1. **P25 control channel, native** — `blocks/src/p25/`: pure Rust (WASM-able)
