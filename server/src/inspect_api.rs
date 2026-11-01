@@ -72,7 +72,7 @@ async fn leave_analyzer(state: &AppState) -> Result<serde_json::Map<String, Valu
         )
     });
     state
-        .return_from_stepped()
+        .return_from_mode()
         .await
         .map_err(|e| AppError::radio_or_bad_request("INSPECT_FAILED", &e))?;
     Ok(knobs)
@@ -138,6 +138,20 @@ pub async fn post_inspect(
                 ));
             }
             left = Some(leave_analyzer(&state).await?);
+        } else if let Some(mode) = state.mode_active().await {
+            if !req.force {
+                return Err(AppError::conflict(
+                    "RADIO_BUSY",
+                    format!(
+                        "{} owns the radio — inspect with force=true to leave it",
+                        crate::app_state::mode_label(&mode)
+                    ),
+                ));
+            }
+            state
+                .return_from_mode()
+                .await
+                .map_err(|e| AppError::radio_or_bad_request("INSPECT_FAILED", &e))?;
         }
         if state.status().await != PipelineStatus::Running {
             state

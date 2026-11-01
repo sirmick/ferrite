@@ -452,6 +452,13 @@ async fn run_live_capture(
 ) {
     let path_str = out_path.display().to_string();
     let result: Result<(), String> = async {
+        if let (Some(_), Some(mode)) = (freq_hz, state.mode_active().await) {
+            return Err(format!(
+                "{} owns the radio — capture without a frequency (records the mode's \
+                 own stream) or leave the mode first",
+                crate::app_state::mode_label(&mode)
+            ));
+        }
         if let Some(f) = freq_hz {
             // IQ/FFT tees ride the raw channel, so land the retune
             // on-centre (offset_ratio 0). The audio tee records what the

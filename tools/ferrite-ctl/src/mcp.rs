@@ -171,6 +171,17 @@ impl Http {
             .await
     }
 
+    /// Mutating DELETE, tagged like [`Self::post`].
+    async fn delete(&self, path: &str, cmd: &str, note: Option<&str>) -> Result<Value, McpError> {
+        let req = self.client.delete(format!("{}{}", self.base, path));
+        let resp = self
+            .activity(req, cmd, note)
+            .send()
+            .await
+            .map_err(|e| http_err(&format!("DELETE {path}"), e.to_string()))?;
+        api_response(resp, &format!("DELETE {path}")).await
+    }
+
     /// Mutating PATCH, tagged like [`Self::post`].
     async fn patch(
         &self,
@@ -1005,6 +1016,35 @@ pub struct ListenArgs {
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct TrunkArgs {
+    /// `start` (enter trunk following on `cc_hz`), `status` (default:
+    /// the system picture) or `stop` (leave, restore the receiver).
+    #[serde(default)]
+    pub action: Option<String>,
+    /// `start`: the control channel, Hz.
+    #[serde(default)]
+    pub cc_hz: Option<f64>,
+    /// `start`: window centre (the LO), Hz — place it so the voice
+    /// channels fall within ±3.8 MHz (default 1 MHz below the CC).
+    #[serde(default)]
+    pub center_hz: Option<f64>,
+    /// `start`: front-end overrides (default: the station profile's row
+    /// for the control channel).
+    #[serde(default)]
+    pub antenna: Option<String>,
+    #[serde(default)]
+    pub gain_db: Option<f64>,
+    #[serde(default)]
+    pub station: Option<bool>,
+    /// `start`: take the radio from a running receiver / the analyzer.
+    #[serde(default)]
+    pub force: bool,
+    /// Optional "why" note for the activity transcript.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct StationArgs {
     /// Set the receiver's Maidenhead grid (`CM87`); `""` clears it.
     #[serde(default)]
@@ -1794,6 +1834,44 @@ impl FerriteServer {
                 Duration::from_secs_f64(secs + 90.0),
             )
             .await
+    }
+
+    /// Trunk following (`/api/trunk`): enter on a control channel, read
+    /// the system picture, or leave.
+    pub(crate) async fn trunk_op(&self, args: TrunkArgs) -> Result<Value, McpError> {
+        match args.action.as_deref().unwrap_or("status") {
+            "status" => self.http.get("/api/trunk").await,
+            "stop" => {
+                self.http
+                    .delete("/api/trunk", "trunk-stop", args.note.as_deref())
+                    .await
+            }
+            "start" => {
+                let Some(cc) = args.cc_hz else {
+                    return Err(McpError::invalid_params(
+                        "trunk start needs cc_hz (the control channel)",
+                        None,
+                    ));
+                };
+                self.http
+                    .post_slow(
+                        "/api/trunk",
+                        json!({
+                            "cc_hz": cc, "center_hz": args.center_hz,
+                            "antenna": args.antenna, "gain_db": args.gain_db,
+                            "station": args.station, "force": args.force,
+                        }),
+                        "trunk-start",
+                        args.note.as_deref(),
+                        Duration::from_secs(60),
+                    )
+                    .await
+            }
+            other => Err(McpError::invalid_params(
+                format!("trunk action must be start, status or stop (got {other:?})"),
+                None,
+            )),
+        }
     }
 
     /// Read / change the station profile (`/api/station`), or look up the
@@ -2809,6 +2887,16 @@ impl FerriteServer {
         Parameters(args): Parameters<ListenArgs>,
     ) -> Result<CallToolResult, McpError> {
         ok_json(&self.listen_op(args).await?)
+    }
+
+    #[tool(
+        description = "Trunk following — a radio-owning mode like the spectrum analyzer: the radio takes a full 9.6 MS/s window over a P25 trunked system and its control channel is decoded natively. `action:\"start\"` with `cc_hz` (the control channel) and `center_hz` (the window's LO; voice channels must fall within ±3.8 MHz of it — default 1 MHz below the CC) enters it, using the station profile's antenna / gain for the CC (overrides: `antenna`, `gain_db`); a running receiver needs `force`. `action:\"status\"` (default) returns `{active, cc_hz, center_hz, window_hz, system:{wacn, sysid, nac, rfss, site}, idens:[channel plan], sites:[adjacent / secondary CCs], calls:[in progress: tg, src, freq_hz, slot (Phase II, 0-based), enc, in_window], recent_calls:[ended, with duration_s], talkgroups:[{tg, calls, airtime_s, enc}]}`. `action:\"stop\"` leaves and restores the receiver preset and source. While active, `tune` / `listen` answer 409 RADIO_BUSY unless forced. Calls are metadata (voice following is the next stage); encrypted calls are flagged `enc` and never decoded. Live call records also stream on the `trunk` store kind (`await_events(kind=\"trunk\")`)."
+    )]
+    async fn trunk(
+        &self,
+        Parameters(args): Parameters<TrunkArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        ok_json(&self.trunk_op(args).await?)
     }
 
     #[tool(

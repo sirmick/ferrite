@@ -57,6 +57,10 @@ struct SyncHit {
 /// Streaming P25 Phase 1 decoder. Pure, no I/O.
 pub struct P25Decoder {
     sps: usize,
+    /// Exact samples per symbol — a channelizer's integer decimation can
+    /// leave the rate a little off 48 kHz, and over a 364-symbol TSDU an
+    /// integer stride would walk off the symbol centres.
+    sps_f: f64,
     invert: bool,
     ma: Vec<f32>,
     ma_sum: f32,
@@ -89,6 +93,7 @@ impl P25Decoder {
         let sps = ((sample_rate_hz / SYMBOL_RATE_HZ).round() as usize).max(2);
         Self {
             sps,
+            sps_f: (sample_rate_hz / SYMBOL_RATE_HZ).max(2.0),
             invert,
             ma: vec![0.0; (sps / 2).max(1)],
             ma_sum: 0.0,
@@ -190,7 +195,8 @@ impl P25Decoder {
     }
 
     fn decode_ready(&mut self) {
-        let need = ((TSDU_SYMBOLS - 23) * self.sps) as u64;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let need = ((TSDU_SYMBOLS - 23) as f64 * self.sps_f).ceil() as u64 + 1;
         while let Some(&s) = self.pending.first() {
             if self.t < s.t + need {
                 break;
@@ -209,7 +215,12 @@ impl P25Decoder {
         let mut k = 0usize;
         while out.len() < n {
             if k % 36 != 35 {
-                let p = s.t + (k * self.sps) as u64 - (23 * self.sps) as u64;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    clippy::cast_precision_loss
+                )]
+                let p = (s.t as f64 + (k as f64 - 23.0) * self.sps_f).round() as u64;
                 let u = (self.h(p) - c) / half;
                 out.push(if u > 2.0 / 3.0 {
                     0b01

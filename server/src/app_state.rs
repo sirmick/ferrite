@@ -129,6 +129,12 @@ struct Inner {
     /// stepped preset) is left — stashed when it is entered. The v1
     /// "radio lease": the analyzer remembers whose radio it borrowed.
     return_preset: std::sync::Mutex<Option<String>>,
+    /// The operator's source config when a radio-owning mode was
+    /// entered — put back on return, so a mode's re-centring / antenna /
+    /// gain don't leak into the receiver.
+    return_source: std::sync::Mutex<Option<SourceConfig>>,
+    /// The trunk-following session in force (`/api/trunk`), if any.
+    trunk_session: std::sync::Mutex<Option<TrunkSession>>,
     /// The slug the running preset was loaded by (`ft8-ft8`). A variant
     /// doc keeps its base `name` (`ft8`), which isn't loadable on its
     /// own — so the analyzer stashes this, not `doc.name`.
@@ -226,6 +232,8 @@ impl AppState {
                 decoder_store,
                 preset_doc: RwLock::new(preset),
                 return_preset: std::sync::Mutex::new(None),
+                return_source: std::sync::Mutex::new(None),
+                trunk_session: std::sync::Mutex::new(None),
                 loaded_slug: std::sync::Mutex::new(None),
                 source_config: RwLock::new(source),
                 patch_gate: Mutex::new(()),
@@ -1034,10 +1042,11 @@ impl AppState {
         let doc = tokio::task::spawn_blocking(move || resolve_preset_doc(&dir, &slug))
             .await
             .map_err(|e| anyhow!("preset resolve task panicked: {e}"))??;
-        let stepped = ferrite_runtime::wants_stepped(&doc);
+        let mode = ferrite_runtime::radio_mode(&doc).is_some();
         let current = self.inner.preset_doc.read().await.clone();
-        if stepped && !ferrite_runtime::wants_stepped(&current) {
-            // Entering the analyzer: remember the receiver to return to.
+        if mode && ferrite_runtime::radio_mode(&current).is_none() {
+            // Entering a radio-owning mode (analyzer, trunk): remember
+            // the receiver — preset and source — to return to.
             let back = self
                 .loaded_slug()
                 .filter(|slug| slug_names_doc(slug, &current.name))
@@ -1047,10 +1056,16 @@ impl AppState {
                 .return_preset
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(back);
+            *self
+                .inner
+                .return_source
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(self.inner.source_config.read().await.clone());
         }
-        // A sweep pins its own rate (force_params); adopting it would
+        // A mode pins its own rate (force_params); adopting it would
         // leave the operator's radio at 10 MS/s when they come back.
-        if !stepped {
+        if !mode {
             self.adopt_preset_source_rate(&doc).await;
         }
         let plan = self.patch_flowgraph(doc.clone()).await?;
@@ -1073,12 +1088,13 @@ impl AppState {
             .clone()
     }
 
-    /// Leave the spectrum analyzer: load the receiver preset that was
-    /// running when it was entered (`wbfm` if none was recorded). A no-op
-    /// returning the current doc when no stepped preset is loaded.
-    pub async fn return_from_stepped(&self) -> Result<(FlowgraphDoc, Option<ReconfigurePlan>)> {
+    /// Leave a radio-owning mode (the spectrum analyzer, trunk following):
+    /// load the receiver preset that was running when it was entered
+    /// (`wbfm` if none was recorded) and put the operator's source config
+    /// back. A no-op returning the current doc when no mode is loaded.
+    pub async fn return_from_mode(&self) -> Result<(FlowgraphDoc, Option<ReconfigurePlan>)> {
         let current = self.inner.preset_doc.read().await.clone();
-        if !ferrite_runtime::wants_stepped(&current) {
+        if ferrite_runtime::radio_mode(&current).is_none() {
             return Ok((current, None));
         }
         let name = self
@@ -1088,12 +1104,50 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .unwrap_or_else(|| "wbfm".to_string());
-        self.load_preset_by_name(&name).await
+        let source = self
+            .inner
+            .return_source
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if ferrite_runtime::radio_mode(&current) == Some("trunk") {
+            self.set_trunk_session(None);
+        }
+        let (doc, mut plan) = self.load_preset_by_name(&name).await?;
+        if let Some(src) = source {
+            if let Some(p) = self.patch_source(src).await? {
+                plan = Some(p);
+            }
+        }
+        Ok((doc, plan))
     }
 
     /// True while a stepped preset (the spectrum analyzer) owns the radio.
     pub async fn stepped_active(&self) -> bool {
         ferrite_runtime::wants_stepped(&*self.inner.preset_doc.read().await)
+    }
+
+    /// The trunk-following session (`/api/trunk`): where the window and
+    /// the control channel are, and when it began.
+    pub fn trunk_session(&self) -> Option<TrunkSession> {
+        *self
+            .inner
+            .trunk_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn set_trunk_session(&self, s: Option<TrunkSession>) {
+        *self
+            .inner
+            .trunk_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = s;
+    }
+
+    /// The radio-owning mode in force (`analyzer`, `trunk`), if any.
+    pub async fn mode_active(&self) -> Option<String> {
+        ferrite_runtime::radio_mode(&*self.inner.preset_doc.read().await).map(str::to_string)
     }
 
     /// A preset's `src.sample_rate_hz` is a *requirement* of its DSP
@@ -1866,6 +1920,26 @@ impl AppState {
                 0.0
             }
         }
+    }
+}
+
+/// A trunk-following session: the control channel, the window's centre
+/// (the LO) and when it began (store records before it are another
+/// session's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrunkSession {
+    pub cc_hz: f64,
+    pub center_hz: f64,
+    pub started_ms: u64,
+}
+
+/// How a radio-owning mode is named in messages ("the spectrum analyzer").
+#[must_use]
+pub fn mode_label(mode: &str) -> String {
+    match mode {
+        "analyzer" => "the spectrum analyzer".to_string(),
+        "trunk" => "trunk following".to_string(),
+        other => format!("the {other} mode"),
     }
 }
 
@@ -3328,7 +3402,7 @@ mod tests {
         assert_eq!(state.loaded_slug().as_deref(), Some("olivia-16-500"));
         state.load_preset_by_name("pan").await.unwrap();
         assert!(state.stepped_active().await);
-        let (doc, _) = state.return_from_stepped().await.unwrap();
+        let (doc, _) = state.return_from_mode().await.unwrap();
         assert_eq!(doc.name, "olivia");
         assert_eq!(state.loaded_slug().as_deref(), Some("olivia-16-500"));
     }

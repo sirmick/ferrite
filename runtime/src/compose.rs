@@ -51,6 +51,18 @@ pub fn stepped_type_for(streaming: &str) -> &'static str {
     }
 }
 
+/// The radio-owning mode a preset puts the station in: `analyzer` for a
+/// stepped (spectrum-analyzer) preset, else the doc's `radio_mode`
+/// (`trunk`). `None` for an ordinary receiver preset.
+#[must_use]
+pub fn radio_mode(preset: &FlowgraphDoc) -> Option<&str> {
+    if wants_stepped(preset) {
+        Some("analyzer")
+    } else {
+        preset.radio_mode.as_deref()
+    }
+}
+
 /// True when a preset's `src` placeholder asks for a stepped source.
 #[must_use]
 pub fn wants_stepped(preset: &FlowgraphDoc) -> bool {

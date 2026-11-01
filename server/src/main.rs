@@ -57,6 +57,7 @@ mod source_policy;
 mod station;
 mod store_persist;
 mod sweep_api;
+mod trunk_api;
 mod view_bridge;
 
 /// Ferrite SDR daemon.
@@ -551,6 +552,12 @@ async fn main() -> Result<()> {
         .route("/api/sweep", post(sweep_api::post_sweep))
         .route("/api/inspect", post(inspect_api::post_inspect))
         .route("/api/listen", post(listen_api::post_listen))
+        .route(
+            "/api/trunk",
+            get(trunk_api::get_trunk)
+                .post(trunk_api::post_trunk)
+                .delete(trunk_api::delete_trunk),
+        )
         .route("/api/decode", post(decode_api::post_decode))
         .route("/api/emitters", get(emitters::get_emitters))
         .route(

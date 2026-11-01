@@ -1,0 +1,108 @@
+{
+  "$schema": "https://ferrite.example/flowgraph-v1.json",
+  "name": "trunk-p25",
+  "category": "Tools",
+  "label": "Trunk following (P25)",
+  "description": "Follows a P25 trunked system from one full-bandwidth radio window — the trunk-following mode's engine.",
+  "catalog_visible": false,
+  "radio_mode": "trunk",
+  "ai_notes": "Trunk following (a radio-owning mode, like the spectrum analyzer): the radio runs at 9.6 MS/s across the system and `chan_cc` + `cc` (P25Control) decode its Phase 1 control channel. Records land in the `trunk` store kind: system (WACN / SYSID / NAC / RFSS / site), iden (the channel plan), site (adjacent / secondary control channels), call (talkgroup, source unit, freq_hz, Phase II slot, enc) and end (with duration). Enter / leave / read it with the `trunk` verb (`trunk start <cc>`, `trunk status`, `trunk stop`) rather than loading this preset by hand — start places the window and the control-channel offset. Encrypted calls are metadata only.",
+  "environments": [
+    "node",
+    "browser"
+  ],
+  "blocks": {
+    "src": {
+      "type": "Source",
+      "placement": "node",
+      "params": {
+        "center_freq_hz": 772000000.0,
+        "sample_rate_hz": 9600000.0,
+        "bandwidth_hz": 8000000.0
+      },
+      "force_params": {
+        "sample_rate_hz": 9600000.0,
+        "agc": false
+      }
+    },
+    "tee": {
+      "type": "TeeIqF32",
+      "placement": "node"
+    },
+    "fft": {
+      "type": "FFT",
+      "placement": "node",
+      "params": {
+        "size": 65536,
+        "window": "hann",
+        "max_frames_per_second": 15
+      }
+    },
+    "logmag": {
+      "type": "LogMagU8",
+      "placement": "node",
+      "params": {
+        "size": 65536,
+        "alpha": 0.3
+      }
+    },
+    "chan_cc": {
+      "type": "Channelizer",
+      "placement": "node",
+      "params": {
+        "input_rate_hz": 9600000.0,
+        "output_rate_hz": 48000.0,
+        "freq_shift_hz": 2206250.0
+      }
+    },
+    "fm_cc": {
+      "type": "FmDemod",
+      "placement": "node",
+      "params": {
+        "sample_rate_hz": 48000,
+        "max_deviation_hz": 5000
+      }
+    },
+    "cc": {
+      "type": "P25Control",
+      "placement": "node",
+      "params": {
+        "sample_rate_hz": 48000.0
+      }
+    }
+  },
+  "wires": [
+    [
+      "src.out",
+      "tee.in"
+    ],
+    [
+      "tee.out0",
+      "chan_cc.in"
+    ],
+    [
+      "tee.out1",
+      "fft.in"
+    ],
+    [
+      "fft.out",
+      "logmag.in"
+    ],
+    [
+      "logmag.out",
+      "ui:fft"
+    ],
+    [
+      "chan_cc.out",
+      "fm_cc.in"
+    ],
+    [
+      "fm_cc.out",
+      "cc.in"
+    ],
+    [
+      "cc.events",
+      "ui:trunk"
+    ]
+  ]
+}
