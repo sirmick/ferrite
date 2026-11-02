@@ -60,10 +60,11 @@ pub enum CaptureKind {
 }
 
 impl CaptureKind {
-    /// Live-record block id for the tee path. Meaningful for `Iq`/`Fft`
-    /// (fixed preset block ids); `Audio` tees an env_split-inserted
-    /// bridge whose id is discovered at request time
-    /// (`audio_bridge_block_id`), so its arm here is a placeholder.
+    /// Live-record block id for the tee path. Meaningful for `Fft` (a
+    /// fixed preset block id); narrowband `Iq` resolves its channelizer
+    /// per graph (`iq_tee_block`) and `Audio` tees an env_split-inserted
+    /// bridge discovered at request time (`audio_bridge_block_id`), so
+    /// those arms are placeholders.
     fn live_block_id(self) -> &'static str {
         match self {
             Self::Iq => "chan",
@@ -314,6 +315,10 @@ pub struct CaptureIqReq {
     pub format: Option<String>,
     #[serde(default)]
     pub force: bool,
+    /// Narrowband IQ only: the channelizer to tee. `None` = `chan`, or
+    /// the graph's only channelizer.
+    #[serde(default)]
+    pub block: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -592,6 +597,7 @@ impl AppState {
         if req.wideband {
             return self.start_wideband_iq(req).await;
         }
+        let block = self.iq_tee_block(req.block.as_deref()).await?;
         let out = self
             .resolve_out(req.out, CaptureKind::Iq, req.freq_hz)
             .await;
@@ -608,7 +614,7 @@ impl AppState {
                 state,
                 job_id,
                 CaptureKind::Iq,
-                CaptureKind::Iq.live_block_id().to_string(),
+                block,
                 duration_s,
                 freq_hz,
                 out,
@@ -864,6 +870,40 @@ impl AppState {
                 .unwrap_or(0.0)
         };
         default_capture_path(kind, freq)
+    }
+
+    /// The channelizer a narrowband IQ capture tees: `requested` when it
+    /// names one in the running preset, else `chan` / the only one. A
+    /// multi-channel preset without `chan` (`ais`) must say which.
+    async fn iq_tee_block(&self, requested: Option<&str>) -> Result<String, CaptureError> {
+        let doc = self.get_flowgraph().await;
+        let group = crate::source_policy::ChanGroup::from_doc(&doc).ok_or_else(|| {
+            CaptureError::Invalid(
+                "the running preset has no channelizer to tee; use wideband (the raw `src` span)"
+                    .into(),
+            )
+        })?;
+        let ids = || {
+            group
+                .members
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match requested {
+            Some(id) if group.members.iter().any(|m| m.id == id) => Ok(id.to_string()),
+            Some(id) => Err(CaptureError::Invalid(format!(
+                "`{id}` is not a channelizer in the running preset (channelizers: {})",
+                ids()
+            ))),
+            None => group.primary_id().map(str::to_string).ok_or_else(|| {
+                CaptureError::Invalid(format!(
+                    "the running preset has several channels ({}); pick one with `block`, or capture wideband",
+                    ids()
+                ))
+            }),
+        }
     }
 
     /// Id of the node→browser audio bridge — the block the audio tee

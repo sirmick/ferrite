@@ -655,6 +655,10 @@ enum CaptureCmd {
         /// Proceed even if it would tear down an active transcription.
         #[arg(long)]
         force: bool,
+        /// Channelizer to tee (narrowband). Default `chan` / the only
+        /// one; multi-channel presets need it (`ais`: `chan_a` / `chan_b`).
+        #[arg(long)]
+        block: Option<String>,
     },
     /// Capture demodulated audio to a WAV — a live tee of what the
     /// operator is hearing (no preset swap). Omit FREQ to record the
@@ -1695,6 +1699,7 @@ async fn capture(cmd: CaptureCmd, server: &FerriteServer, json: bool) -> Result<
             format,
             wideband,
             force,
+            block,
         } => {
             let args = StartCaptureArgs {
                 duration_s: duration,
@@ -1706,6 +1711,7 @@ async fn capture(cmd: CaptureCmd, server: &FerriteServer, json: bool) -> Result<
                 gain_db: gain,
                 format: Some(format),
                 force,
+                block,
                 note: None,
             };
             (
