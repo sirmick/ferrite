@@ -85,12 +85,17 @@ fn decode_kinds(doc: &ferrite_runtime::FlowgraphDoc) -> Vec<String> {
 }
 
 /// `{block_id: health}` from the store's latest `flowdiag`, plus each
-/// block's type and input sample count.
+/// block's type and input sample count. Empty while the latest flowdiag
+/// still describes the previous graph: right after a preset load the
+/// store holds the *old* decoder's counters, and diffing the new block
+/// against them zeroed every delta ("no slot completed" next to 19 FT8
+/// decodes).
 fn health_now(state: &AppState) -> BTreeMap<String, Value> {
     let Some(diag) = state
         .decoder_store()
         .snapshot_kind("flowdiag")
         .and_then(|k| k.current.into_values().next())
+        .filter(|d| d.epoch == state.epoch())
     else {
         return BTreeMap::new();
     };
@@ -118,12 +123,12 @@ pub(crate) fn health_delta(before: Option<&Value>, after: &Value) -> Value {
             continue;
         };
         let prev = before.and_then(|b| b.get(k));
+        // A counter below its baseline was reset (the block was rebuilt
+        // mid-window): everything it counted is new.
         let d = match (v, prev) {
             (Value::Number(a), Some(Value::Number(b))) => {
-                json!(a
-                    .as_u64()
-                    .unwrap_or(0)
-                    .saturating_sub(b.as_u64().unwrap_or(0)))
+                let (a, b) = (a.as_u64().unwrap_or(0), b.as_u64().unwrap_or(0));
+                json!(if a < b { a } else { a - b })
             }
             (Value::Object(a), prev) => {
                 let mut m = Map::new();
@@ -132,7 +137,8 @@ pub(crate) fn health_delta(before: Option<&Value>, after: &Value) -> Value {
                         .and_then(|p| p.get(fk))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    let n = fv.as_u64().unwrap_or(0).saturating_sub(p);
+                    let a = fv.as_u64().unwrap_or(0);
+                    let n = if a < p { a } else { a - p };
                     if n > 0 {
                         m.insert(fk.clone(), json!(n));
                     }
@@ -407,8 +413,13 @@ pub async fn post_listen(
             continue;
         };
         let mut n = 0u64;
+        // A keyed kind (aprs / adsb / ais) holds each record twice: in the
+        // `recent` frame log and, as the latest per key, in `current` —
+        // same seq. Count each seq once (`current` alone covers the
+        // replace / merge kinds, which keep no log).
+        let mut seen = std::collections::HashSet::new();
         for r in ks.recent.iter().chain(ks.current.values()) {
-            if r.seq > start_seq {
+            if r.seq > start_seq && seen.insert(r.seq) {
                 n += 1;
                 records.push((
                     r.seq,
@@ -488,6 +499,17 @@ pub async fn post_listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn health_delta_treats_a_lower_counter_as_a_reset() {
+        // Baseline from the previous decoder (FT4, 9 slots); the rebuilt
+        // FT8 block has counted 3 slots / 19 decodes since.
+        let before = json!({"slots_cum": 9, "decodes_cum": 40});
+        let after = json!({"type": "Ft8Demod", "slots_cum": 3, "decodes_cum": 19});
+        let d = health_delta(Some(&before), &after);
+        assert_eq!(d["slots"], 3);
+        assert_eq!(d["decodes"], 19);
+    }
 
     #[test]
     fn health_delta_diffs_counters_and_keeps_latest_values() {
