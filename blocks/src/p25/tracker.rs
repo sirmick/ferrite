@@ -120,13 +120,10 @@ impl TrunkTracker {
         self.idens.values().copied().collect()
     }
 
-    /// Calls in progress: `(tg, channel, freq, slot)`.
+    /// Calls in progress.
     #[must_use]
-    pub fn active(&self) -> Vec<(u32, Channel, Option<(f64, u8)>)> {
-        self.calls
-            .keys()
-            .map(|&(tg, ch)| (tg, ch, self.resolve(ch)))
-            .collect()
+    pub fn active_calls(&self) -> usize {
+        self.calls.len()
     }
 
     /// dsd-fme's `-X` Phase II parameters (WACN, SYSID, NAC as one hex

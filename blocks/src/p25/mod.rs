@@ -179,7 +179,7 @@ impl Block for P25Control {
             "tsbk_bad_cum": f.tsbk_bad,
             "calls_cum": t.calls,
             "grants_cum": t.grants,
-            "active_calls": self.dec.tracker.active().len(),
+            "active_calls": self.dec.tracker.active_calls(),
         }))
     }
 }
