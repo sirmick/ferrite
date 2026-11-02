@@ -35,7 +35,14 @@ that was running.
   9.6 MS/s, CLI / MCP `trunk`. Live 2026-11-01: window 768.2–775.8 MHz,
   CC 774.20625 (antenna A, gain 40) → 88 % TSBK CRC, full channel plan,
   16 calls / 30 s with TG, source, Phase II slot, enc.
-- Next: stage 3 (channel bank) + 4 (dsd-fme voice pool).
+- **Stage 3–4 DONE** (e51755c): `P25Trunk` block — CC + channel bank
+  (DDC + ±6.5 kHz channel filter per carrier) + dsd-fme pool (`-f2 -ma -X`,
+  slots split), clear-only rule (positive clear evidence; encrypted TGs
+  remembered), per-call WAVs in `<captures>/calls`. `-ma` vs default C4FM
+  slicer: 33 vs 7 MAC PDUs on the same carrier, noise → speech.
+- Next: stage 5 (calls pane in the UI, per-call transcription lane,
+  talkgroup labels), CC CRC 80 % vs 88 % on the old Channelizer path
+  (investigate), stage 6 (DMR Capacity Max).
 
 ## Stages
 
