@@ -1017,25 +1017,25 @@ pub struct ListenArgs {
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct TrunkArgs {
-    /// `start` (enter trunk following on `cc_hz`), `status` (default:
-    /// the system picture) or `stop` (leave, restore the receiver).
+    /// `start` (enter trunk following — the `trunk-p25` preset, as the
+    /// catalog loads it), `status` (default: the system picture) or
+    /// `stop` (leave, restore the receiver).
     #[serde(default)]
     pub action: Option<String>,
-    /// `start`: the control channel, Hz.
+    /// `start`: override the control channel, Hz (default: the preset's —
+    /// SVRCS site 2, 774.20625 MHz).
     #[serde(default)]
     pub cc_hz: Option<f64>,
-    /// `start`: window centre (the LO), Hz — place it so the voice
-    /// channels fall within ±3.8 MHz (default 1 MHz below the CC).
+    /// `start`: override the window centre (the LO), Hz — voice channels
+    /// must fall within ±3.8 MHz (default: the preset's, 772 MHz).
     #[serde(default)]
     pub center_hz: Option<f64>,
-    /// `start`: front-end overrides (default: the station profile's row
-    /// for the control channel).
+    /// `start`: front-end overrides (default: the station row for the
+    /// window centre).
     #[serde(default)]
     pub antenna: Option<String>,
     #[serde(default)]
     pub gain_db: Option<f64>,
-    #[serde(default)]
-    pub station: Option<bool>,
     /// `start`: follow voice on clear grants (default true).
     #[serde(default)]
     pub voice: Option<bool>,
@@ -1853,19 +1853,14 @@ impl FerriteServer {
                     .await
             }
             "start" => {
-                let Some(cc) = args.cc_hz else {
-                    return Err(McpError::invalid_params(
-                        "trunk start needs cc_hz (the control channel)",
-                        None,
-                    ));
-                };
+                let cc = args.cc_hz.unwrap_or(0.0);
                 self.http
                     .post_slow(
                         "/api/trunk",
                         json!({
                             "cc_hz": cc, "center_hz": args.center_hz,
                             "antenna": args.antenna, "gain_db": args.gain_db,
-                            "station": args.station, "force": args.force,
+                            "force": args.force,
                             "voice": args.voice, "max_carriers": args.max_carriers,
                         }),
                         "trunk-start",

@@ -4,7 +4,10 @@
 //! becomes audio without a server round trip and the whole chain replays
 //! deterministically from a wideband capture.
 //!
-//! - **Control channel**: a [`Ddc`] at `cc_shift_hz` → FM discriminator →
+//! - **Control channel**: a [`Ddc`] at `cc_hz` (absolute; the offset from
+//!   the LO comes from the input's centre frequency, which the runtime
+//!   hands `init` / `update_rates` — or `lo_hz`, pushed live when the
+//!   window is re-centred without a rebuild) → FM discriminator →
 //!   [`P25ControlDecoder`] → `trunk` records (system / iden / site / call /
 //!   end), forwarded on `events`.
 //! - **Voice**: a `call` inside the window opens (or joins) a [`Carrier`] —
@@ -248,10 +251,9 @@ struct Carrier {
 #[serde(default)]
 pub struct P25TrunkParams {
     pub input_rate_hz: f64,
-    /// Control channel offset from the LO, Hz (live).
-    pub cc_shift_hz: f64,
-    /// The LO, Hz — voice grants are placed relative to it (live).
-    pub center_freq_hz: f64,
+    /// The control channel, Hz (live). Its offset — and every voice
+    /// carrier's — is relative to the input's centre frequency (the LO).
+    pub cc_hz: f64,
     /// Voice carriers followed at once (each is a DDC + a helper).
     pub max_carriers: usize,
     /// Follow voice at all (`false` = control channel only).
@@ -266,8 +268,7 @@ impl Default for P25TrunkParams {
     fn default() -> Self {
         Self {
             input_rate_hz: 9_600_000.0,
-            cc_shift_hz: 0.0,
-            center_freq_hz: 0.0,
+            cc_hz: 0.0,
             max_carriers: 4,
             voice: true,
             record_dir: String::new(),
@@ -291,6 +292,8 @@ struct Stats {
 
 pub struct P25Trunk {
     params: P25TrunkParams,
+    /// The input stream's centre (the LO), Hz; 0 until the first call.
+    lo_hz: f64,
     /// Talkgroups seen encrypted — their later calls are skipped.
     enc_tgs: std::collections::BTreeSet<u32>,
     cc: Ddc,
@@ -314,10 +317,13 @@ fn key(freq_hz: f64) -> u64 {
 
 impl P25Trunk {
     pub fn new(params: P25TrunkParams) -> Result<Self> {
-        let cc = Ddc::new(params.input_rate_hz, params.cc_shift_hz)?;
+        // The LO is unknown until the stream's first call; `retune` aims
+        // the DDC once it is.
+        let cc = Ddc::new(params.input_rate_hz, 0.0)?;
         let dec = P25ControlDecoder::new(cc.out_rate_hz(), false);
         Ok(Self {
             params,
+            lo_hz: 0.0,
             enc_tgs: std::collections::BTreeSet::new(),
             cc,
             dec,
@@ -329,6 +335,28 @@ impl P25Trunk {
             stats: Stats::default(),
             last_verdict: None,
         })
+    }
+
+    /// The input's centre frequency (the LO), from the runtime's port
+    /// negotiation.
+    fn take_centre(&mut self, ctx: &InitCtx<'_>) {
+        let lo = ctx
+            .input_meta
+            .iter()
+            .find(|(n, _)| *n == "in")
+            .map_or(0.0, |(_, m)| m.center_freq_hz);
+        if lo > 0.0 && (lo - self.lo_hz).abs() > 0.5 {
+            self.lo_hz = lo;
+            self.retune();
+        }
+    }
+
+    /// Re-aim the control channel at `cc_hz` for the current LO; voice
+    /// carriers placed against an old LO are dropped.
+    fn retune(&mut self) {
+        self.cc
+            .set_shift(self.params.input_rate_hz, self.params.cc_hz - self.lo_hz);
+        self.carriers.clear();
     }
 
     fn now_s(&self) -> f64 {
@@ -355,7 +383,7 @@ impl P25Trunk {
             self.stats.skipped_enc += 1;
             return;
         }
-        let shift = freq - self.params.center_freq_hz;
+        let shift = freq - self.lo_hz;
         if shift.abs() > USABLE_FRACTION * self.params.input_rate_hz {
             self.stats.skipped_window += 1;
             return;
@@ -598,30 +626,17 @@ impl Block for P25Trunk {
             ],
             params: &[
                 ParamSpec {
-                    key: "cc_shift_hz",
-                    label: "Control channel offset",
+                    key: "cc_hz",
+                    label: "Control channel",
                     kind: ParamKind::Range {
-                        min: -5_000_000.0,
-                        max: 5_000_000.0,
+                        min: 0.0,
+                        max: 6_000_000_000.0,
                         step: 6_250.0,
                         default: 0.0,
                         unit: "Hz",
                     },
                     reconfig_scope: ReconfigureScope::SelfBlock,
-                    ai_notes: "Control channel frequency minus the LO. Set by `trunk start`.",
-                },
-                ParamSpec {
-                    key: "center_freq_hz",
-                    label: "Window centre (LO)",
-                    kind: ParamKind::Range {
-                        min: 0.0,
-                        max: 6_000_000_000.0,
-                        step: 1.0,
-                        default: 0.0,
-                        unit: "Hz",
-                    },
-                    reconfig_scope: ReconfigureScope::SelfBlock,
-                    ai_notes: "The radio's LO — voice grants are cut out relative to it. Set by `trunk start`.",
+                    ai_notes: "The system's control channel (absolute Hz). Must lie inside the radio window; the offset from the LO is taken from the stream.",
                 },
                 ParamSpec {
                     key: "max_carriers",
@@ -652,10 +667,24 @@ impl Block for P25Trunk {
         if let Some(rate) = ctx.input_rate("in") {
             if rate > 0.0 && (rate - self.params.input_rate_hz).abs() > 1.0 {
                 self.params.input_rate_hz = rate;
-                self.cc = Ddc::new(rate, self.params.cc_shift_hz)?;
+                self.cc = Ddc::new(rate, self.params.cc_hz - self.lo_hz)?;
                 self.dec = P25ControlDecoder::new(self.cc.out_rate_hz(), false);
             }
         }
+        self.take_centre(ctx);
+        Ok(())
+    }
+
+    fn update_rates(&mut self, ctx: &InitCtx<'_>) -> Result<()> {
+        if let Some(rate) = ctx.input_rate("in") {
+            if rate > 0.0 && (rate - self.params.input_rate_hz).abs() > 1.0 {
+                self.params.input_rate_hz = rate;
+                self.cc = Ddc::new(rate, self.params.cc_hz - self.lo_hz)?;
+                self.dec = P25ControlDecoder::new(self.cc.out_rate_hz(), false);
+                self.carriers.clear();
+            }
+        }
+        self.take_centre(ctx);
         Ok(())
     }
 
@@ -665,14 +694,13 @@ impl Block for P25Trunk {
         };
         for (k, v) in obj {
             match (k.as_str(), v) {
-                ("cc_shift_hz", v) if v.is_number() => {
-                    self.params.cc_shift_hz = v.as_f64().unwrap_or(0.0);
-                    self.cc
-                        .set_shift(self.params.input_rate_hz, self.params.cc_shift_hz);
+                ("cc_hz", v) if v.is_number() => {
+                    self.params.cc_hz = v.as_f64().unwrap_or(0.0);
+                    self.retune();
                 }
-                ("center_freq_hz", v) if v.is_number() => {
-                    self.params.center_freq_hz = v.as_f64().unwrap_or(0.0);
-                    self.carriers.clear();
+                ("lo_hz", v) if v.is_number() => {
+                    self.lo_hz = v.as_f64().unwrap_or(0.0);
+                    self.retune();
                 }
                 ("max_carriers", v) if v.is_number() => {
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -773,6 +801,9 @@ impl Block for P25Trunk {
             .map(|c| c.calls.iter().flatten().count())
             .sum();
         Some(json!({
+            "lo_hz": self.lo_hz,
+            "cc_hz": self.params.cc_hz,
+            "cc_offset_hz": self.params.cc_hz - self.lo_hz,
             "syncs_cum": f.syncs,
             "tsbk_ok_cum": f.tsbk_ok,
             "tsbk_bad_cum": f.tsbk_bad,

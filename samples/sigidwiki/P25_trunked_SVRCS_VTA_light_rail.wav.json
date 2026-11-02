@@ -1,0 +1,14 @@
+{
+  "name": "P25 Phase II trunked call — SVRCS TG 4778 (VTA Light Rail 2), Ferrite trunk follower",
+  "file": "P25_trunked_SVRCS_VTA_light_rail.wav",
+  "kind": "audio",
+  "mode": "trunk-p25",
+  "format": "wav-pcm-s16-mono",
+  "sample_rate_hz": 8000,
+  "center_freq_hz": 770556250,
+  "modulation": "p25-phase2",
+  "sigwiki_url": "https://www.sigidwiki.com/wiki/Project_25_(P25)",
+  "source": {
+    "origin": "Recorded off air 2026-11-02 by Ferrite's P25Trunk (SVRCS site 2 CC 774.20625 MHz, RSPdx antenna A); clear transit talkgroup, decoded by dsd-fme -f2 -ma"
+  }
+}

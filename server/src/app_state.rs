@@ -1067,14 +1067,116 @@ impl AppState {
         // leave the operator's radio at 10 MS/s when they come back.
         if !mode {
             self.adopt_preset_source_rate(&doc).await;
+        } else if !ferrite_runtime::wants_stepped(&doc) && current.name != doc.name {
+            // A streaming mode (trunk) is a place, not a filter: its
+            // window is the preset's own centre / rate / filter, on the
+            // station's antenna and gain for that centre. A receiver
+            // preset's `src` values stay hints (the live tuning wins).
+            self.adopt_mode_source(&doc).await;
         }
         let plan = self.patch_flowgraph(doc.clone()).await?;
+        if ferrite_runtime::radio_mode(&doc) == Some("trunk")
+            && ferrite_runtime::radio_mode(&current) != Some("trunk")
+        {
+            self.trunk_entered(&doc).await;
+        }
         *self
             .inner
             .loaded_slug
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name.to_string());
         Ok((doc, plan))
+    }
+
+    /// The source a streaming radio-mode preset declares — `src`
+    /// centre / rate / bandwidth — plus the station profile's antenna /
+    /// gain row for that centre, applied to the operator's source (which
+    /// `return_from_mode` restores). Best effort: a failure leaves the
+    /// live source and is logged.
+    async fn adopt_mode_source(&self, doc: &FlowgraphDoc) {
+        let Some(p) = doc
+            .blocks
+            .get(SOURCE_ID)
+            .and_then(|b| b.params.as_ref())
+            .and_then(serde_json::Value::as_object)
+        else {
+            return;
+        };
+        let mut delta = serde_json::Map::new();
+        for k in ["center_freq_hz", "sample_rate_hz", "bandwidth_hz"] {
+            if let Some(v) = p.get(k).filter(|v| v.is_number()) {
+                delta.insert(k.to_string(), v.clone());
+            }
+        }
+        if let Some(centre) = p.get("center_freq_hz").and_then(serde_json::Value::as_f64) {
+            let station = crate::station::load(&self.inner.decoder_store);
+            if let Some(row) = station.band_for(centre) {
+                delta.extend(row.src_params());
+            }
+        }
+        if delta.is_empty() {
+            return;
+        }
+        if let Err(e) = self.apply_src_params(delta).await {
+            tracing::warn!(error = %format!("{e:#}"), preset = %doc.name, "mode preset: source not adopted");
+        }
+    }
+
+    /// Where trunk following saves each call's speech: `<captures>/calls`,
+    /// else under /tmp; absolute, so records' `path` works from anywhere.
+    #[must_use]
+    pub fn calls_dir(&self) -> String {
+        let dir = self.captures_dir().map_or_else(
+            || PathBuf::from("/tmp/ferrite-captures/calls"),
+            |d| d.join("calls"),
+        );
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::canonicalize(&dir)
+            .unwrap_or(dir)
+            .display()
+            .to_string()
+    }
+
+    /// Entering trunk following (catalog, `trunk start`, AI — one path):
+    /// a fresh call log (calls left open by an earlier run never got
+    /// their `end`), recordings into [`Self::calls_dir`], and the session
+    /// (`/api/trunk` status) from the preset's own control channel and
+    /// centre.
+    async fn trunk_entered(&self, doc: &FlowgraphDoc) {
+        self.inner.decoder_store.reset_kind("trunk");
+        let dir = self.calls_dir();
+        let mut cc_hz = 0.0;
+        for (id, b) in &doc.blocks {
+            if b.type_name != "P25Trunk" {
+                continue;
+            }
+            cc_hz = b
+                .params
+                .as_ref()
+                .and_then(|p| p.get("cc_hz"))
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            if let Err(e) = self
+                .apply_block_params(id, serde_json::json!({ "record_dir": dir }))
+                .await
+            {
+                tracing::warn!(error = %format!("{e:#}"), "trunk: record_dir not set");
+            }
+        }
+        let center_hz = self
+            .inner
+            .source_config
+            .read()
+            .await
+            .params
+            .get("center_freq_hz")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        self.set_trunk_session(Some(TrunkSession {
+            cc_hz,
+            center_hz,
+            started_ms: crate::decoder_store::now_ms(),
+        }));
     }
 
     /// The slug the running preset was loaded by, when it came through

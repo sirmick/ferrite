@@ -4692,15 +4692,27 @@
             "end": 764000000
          },
          {
-            "name": "Cellular Services (Old TV Ch.63)",
+            "name": "FirstNet public-safety LTE, Band 14 downlink",
             "type": "50FFE600",
             "start": 764000000,
-            "end": 770000000
+            "end": 768000000
          },
          {
-            "name": "Cellular Services (Old TV Ch.64)",
+            "name": "700 MHz guard band",
             "type": "50FFE600",
-            "start": 770000000,
+            "start": 768000000,
+            "end": 769000000
+         },
+         {
+            "name": "Public Safety narrowband, 700 MHz (P25 trunked)",
+            "type": "50D00098",
+            "start": 769000000,
+            "end": 775000000
+         },
+         {
+            "name": "700 MHz guard band",
+            "type": "50FFE600",
+            "start": 775000000,
             "end": 776000000
          },
          {

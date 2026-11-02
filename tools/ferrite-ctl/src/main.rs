@@ -379,17 +379,19 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Trunk following — a radio-owning mode like the spectrum analyzer:
-    /// `trunk start 774.20625M --center 772M`, `trunk` (status: system,
-    /// channel plan, calls in progress, recent calls), `trunk stop`.
+    /// Trunk following — a radio-owning mode like the spectrum analyzer
+    /// (the `trunk-p25` preset, as the catalog loads it): `trunk start`
+    /// (optionally `<cc> --center X` to override the preset's system),
+    /// `trunk` (status: system, channel plan, calls in progress, recent
+    /// calls), `trunk stop`.
     Trunk {
         /// `start`, `status` (default) or `stop`.
         #[arg(default_value = "status")]
         action: String,
-        /// `start`: the control channel (`774.20625M`).
+        /// `start`: override the control channel (`774.20625M`).
         cc: Option<String>,
-        /// `start`: window centre / LO (default 1 MHz below the CC); voice
-        /// channels must fall within ±3.8 MHz of it.
+        /// `start`: override the window centre / LO; voice channels must
+        /// fall within ±3.8 MHz of it.
         #[arg(long)]
         center: Option<String>,
         #[arg(long)]
@@ -397,9 +399,6 @@ enum Cmd {
         /// Gain dial, dB.
         #[arg(long)]
         gain: Option<f64>,
-        /// Don't apply the station profile's row.
-        #[arg(long)]
-        no_station: bool,
         /// Control channel only — calls as metadata, no voice.
         #[arg(long)]
         no_voice: bool,
@@ -1542,7 +1541,6 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             center,
             antenna,
             gain,
-            no_station,
             no_voice,
             carriers,
             force,
@@ -1554,7 +1552,6 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     center_hz: parse_si_opt(center.as_deref())?,
                     antenna,
                     gain_db: gain,
-                    station: Some(!no_station),
                     voice: Some(!no_voice),
                     max_carriers: carriers,
                     force,

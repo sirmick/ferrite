@@ -4,7 +4,7 @@
 //! recent calls), `DELETE` leaves it and restores the receiver.
 //!
 //! The mode is the `trunk-p25` preset (`radio_mode: "trunk"`): the radio
-//! runs at [`TRUNK_RATE_HZ`] across the system and one `P25Trunk` block
+//! runs at 9.6 MS/s across the system and one `P25Trunk` block
 //! decodes the control channel and follows voice on clear grants (a DDC +
 //! dsd-fme per carrier); its records land in the `trunk` store kind and
 //! each call's speech in `<captures>/calls/`.
@@ -23,37 +23,27 @@ use crate::app_state::{mode_label, AppState, PipelineStatus};
 use crate::error::AppError;
 
 pub const TRUNK_PRESET: &str = "trunk-p25";
-/// Full-span rate: ÷200 is exactly the control channel's 48 kHz.
-pub const TRUNK_RATE_HZ: f64 = 9_600_000.0;
-/// The analog filter at that rate (RSPdx: 8 MHz at ≥ 8 MS/s).
-pub const TRUNK_BW_HZ: f64 = 8_000_000.0;
 /// Usable half-width of the window (inside the 8 MHz filter, clear of
 /// its skirts).
 const USABLE_HALF_HZ: f64 = 3_800_000.0;
-/// Default LO offset below the control channel when no centre is given:
-/// keeps the CC off the DC spike and the window mostly below it (700 MHz
-/// systems put voice channels below their CCs at least as often as not).
-const DEFAULT_CC_ABOVE_LO_HZ: f64 = 1_000_000.0;
 /// Recent ended calls returned by `GET`.
 const RECENT_CALLS: usize = 25;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TrunkReq {
-    /// The control channel to follow, Hz.
+    /// The control channel to follow, Hz (default: the preset's).
+    #[serde(default)]
     pub cc_hz: f64,
-    /// Window centre (the LO), Hz. Default: 1 MHz below the CC. Place it
-    /// so the voice channels fall inside ±3.8 MHz — `GET` flags calls
-    /// outside the window.
+    /// Window centre (the LO), Hz (default: the preset's). Voice channels
+    /// must fall within ±3.8 MHz — `GET` flags calls outside.
     #[serde(default)]
     pub center_hz: Option<f64>,
-    /// Front-end overrides; unset ones come from the station profile's
-    /// row for the control channel.
+    /// Front-end overrides (default: the station row for the centre,
+    /// applied when the preset loads).
     #[serde(default)]
     pub antenna: Option<String>,
     #[serde(default)]
     pub gain_db: Option<f64>,
-    #[serde(default)]
-    pub station: Option<bool>,
     /// Follow voice on clear grants (default true; `false` = control
     /// channel only, calls as metadata).
     #[serde(default)]
@@ -67,43 +57,21 @@ pub struct TrunkReq {
     pub force: bool,
 }
 
-/// Where per-call WAVs go: `<captures>/calls`, else under /tmp.
-fn calls_dir(state: &AppState) -> String {
-    let dir = state.captures_dir().map_or_else(
-        || std::path::PathBuf::from("/tmp/ferrite-captures/calls"),
-        |d| d.join("calls"),
-    );
-    // Absolute, so the records' `path` is usable from any caller.
-    let _ = std::fs::create_dir_all(&dir);
-    std::fs::canonicalize(&dir)
-        .unwrap_or(dir)
-        .display()
-        .to_string()
-}
-
-/// `POST /api/trunk`.
+/// `POST /api/trunk` — enter (or adjust) trunk following. Entering is
+/// loading the `trunk-p25` preset, exactly as the catalog does: its own
+/// window, the station row for it, a fresh call log, recording. Given
+/// fields then override the preset: `cc_hz` / `voice` / `max_carriers`
+/// on the follower, `center_hz` / `antenna` / `gain_db` on the radio.
 pub async fn post_trunk(
     State(state): State<AppState>,
     Json(req): Json<TrunkReq>,
 ) -> Result<Json<Value>, AppError> {
-    if !(req.cc_hz.is_finite() && req.cc_hz > 1e6) {
-        return Err(AppError::bad_request(
-            "TRUNK_REJECTED",
-            "give cc_hz, the control channel's frequency",
-        ));
-    }
-    let center = req.center_hz.unwrap_or(req.cc_hz - DEFAULT_CC_ABOVE_LO_HZ);
-    if (req.cc_hz - center).abs() > USABLE_HALF_HZ {
-        return Err(AppError::bad_request(
-            "TRUNK_REJECTED",
-            format!(
-                "the control channel must sit within ±{:.1} MHz of center_hz",
-                USABLE_HALF_HZ / 1e6
-            ),
-        ));
+    let bad = |m: &str| Err(AppError::bad_request("TRUNK_REJECTED", m.to_string()));
+    if req.cc_hz != 0.0 && !(req.cc_hz.is_finite() && req.cc_hz > 1e6) {
+        return bad("cc_hz must be the control channel's frequency in Hz");
     }
 
-    // 1. The radio.
+    // 1. The radio: entering is loading the preset.
     let mode = state.mode_active().await;
     if mode.as_deref() != Some("trunk") {
         let busy = match &mode {
@@ -130,68 +98,75 @@ pub async fn post_trunk(
             .await
             .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
     }
-
-    // 2. The front end: the full window, the station's row for the CC.
-    let station = crate::station::load(&state.decoder_store());
-    let row = if req.station.unwrap_or(true) {
-        station.band_for(req.cc_hz).cloned()
-    } else {
-        None
+    let Some(mut session) = state.trunk_session() else {
+        return Err(AppError::bad_request(
+            "TRUNK_FAILED",
+            "trunk following did not start (no session)",
+        ));
     };
-    let mut fe: Map<String, Value> = row
-        .as_ref()
-        .map(crate::station::BandProfile::src_params)
-        .unwrap_or_default();
+
+    // 2. Overrides.
+    let center = req.center_hz.unwrap_or(session.center_hz);
+    let cc = if req.cc_hz > 0.0 {
+        req.cc_hz
+    } else {
+        session.cc_hz
+    };
+    if (cc - center).abs() > USABLE_HALF_HZ {
+        return bad(&format!(
+            "the control channel must sit within ±{:.1} MHz of the window centre",
+            USABLE_HALF_HZ / 1e6
+        ));
+    }
+    let mut src: Map<String, Value> = Map::new();
+    if let Some(c) = req.center_hz {
+        src.insert("center_freq_hz".into(), json!(c));
+    }
     if let Some(a) = &req.antenna {
-        fe.insert("antenna".into(), json!(a));
+        src.insert("antenna".into(), json!(a));
     }
     if let Some(g) = req.gain_db {
-        fe.insert("gain_db".into(), json!(g));
+        src.insert("gain_db".into(), json!(g));
+        src.insert("agc".into(), json!(false));
     }
-    fe.insert("agc".into(), json!(false));
-    let mut src = fe.clone();
-    src.insert("center_freq_hz".into(), json!(center));
-    src.insert("sample_rate_hz".into(), json!(TRUNK_RATE_HZ));
-    src.insert("bandwidth_hz".into(), json!(TRUNK_BW_HZ));
-    state
-        .apply_src_params(src)
-        .await
-        .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
-    let mut follow = json!({
-        "cc_shift_hz": req.cc_hz - center,
-        "center_freq_hz": center,
-        "record_dir": calls_dir(&state),
-        "voice": req.voice.unwrap_or(true),
-    });
+    if !src.is_empty() {
+        state
+            .apply_src_params(src.clone())
+            .await
+            .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
+    }
+    let mut follow = Map::new();
+    if req.center_hz.is_some() {
+        // A centre-only retune is applied live, without the rebuild that
+        // would hand the follower its new LO through `init`.
+        follow.insert("lo_hz".into(), json!(center));
+    }
+    if req.cc_hz > 0.0 {
+        follow.insert("cc_hz".into(), json!(req.cc_hz));
+    }
+    if let Some(v) = req.voice {
+        follow.insert("voice".into(), json!(v));
+    }
     if let Some(n) = req.max_carriers {
-        follow["max_carriers"] = json!(n.min(16));
+        follow.insert("max_carriers".into(), json!(n.min(16)));
     }
-    state
-        .apply_block_params("trunk", follow)
-        .await
-        .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
+    if !follow.is_empty() {
+        state
+            .apply_block_params("trunk", Value::Object(follow))
+            .await
+            .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
+    }
     if state.status().await != PipelineStatus::Running {
         state
             .start()
             .await
             .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
     }
-    // A new session starts a fresh call log: calls left open by a
-    // previous run (pipeline stopped, daemon restarted) never got their
-    // `end` and would show as on air forever. Recordings stay on disk.
-    if mode.as_deref() != Some("trunk") {
-        state.decoder_store().reset_kind("trunk");
-    }
-    state.set_trunk_session(Some(crate::app_state::TrunkSession {
-        cc_hz: req.cc_hz,
-        center_hz: center,
-        started_ms: now_ms(),
-    }));
+    session.cc_hz = cc;
+    session.center_hz = center;
+    state.set_trunk_session(Some(session));
     let mut out = status(&state).await;
-    out["front_end"] = json!({
-        "applied": Value::Object(fe),
-        "band": row.and_then(|r| r.label),
-    });
+    out["front_end"] = json!({ "overrides": Value::Object(src) });
     Ok(Json(out))
 }
 
@@ -214,7 +189,7 @@ pub async fn get_call_audio(
             "not a call recording name",
         ));
     }
-    let path = std::path::Path::new(&calls_dir(&state)).join(&file);
+    let path = std::path::Path::new(&state.calls_dir()).join(&file);
     let bytes = tokio::fs::read(&path)
         .await
         .map_err(|e| AppError::not_found("TRUNK_AUDIO", format!("{file}: {e}")))?;
@@ -237,12 +212,6 @@ pub async fn delete_trunk(State(state): State<AppState>) -> Result<Json<Value>, 
     }
     state.set_trunk_session(None);
     Ok(Json(json!({ "left": true, "last": summary })))
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The system picture from the `trunk` log since the session began.
