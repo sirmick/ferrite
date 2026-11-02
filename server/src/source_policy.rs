@@ -199,6 +199,131 @@ pub struct TunePlan {
     pub chan_shift_hz: Option<f64>,
 }
 
+/// One channelizer of a graph: its VFO shift from the LO and its output
+/// rate (the channel width), as declared in the doc.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChanMember {
+    pub id: String,
+    pub shift_hz: f64,
+    pub rate_hz: f64,
+}
+
+/// Every `Channelizer` in a graph, tuned as one rigid group. Most presets
+/// have one (`chan`); a few cover several channels off one source — `ais`
+/// (AIS-1 / AIS-2, ±25 kHz) and `digital-hf-20m` (FT8 / FT4 / WSPR dials).
+/// A tune moves the whole group so the members keep their spacing; moving
+/// only the first one parked the others off their channels (AIS decoded
+/// nothing, the 20 m bundle fed FT8 audio to the FT4 decoder).
+///
+/// The tuned frequency lands on the **anchor**: the member named `chan`
+/// when there is one (the preset's primary channel — the one heard), else
+/// the midpoint of the members' centres (AIS: between its two channels).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChanGroup {
+    pub members: Vec<ChanMember>,
+    /// Shift (Hz from the LO) of the anchor, in the same frame as the
+    /// members' shifts.
+    pub anchor_shift_hz: f64,
+}
+
+impl ChanGroup {
+    /// The group in `doc`, or `None` when it has no channelizer. Members
+    /// without an `output_rate_hz` are skipped (no width to plan with).
+    #[must_use]
+    pub fn from_doc(doc: &ferrite_runtime::FlowgraphDoc) -> Option<Self> {
+        let members: Vec<ChanMember> = doc
+            .blocks
+            .iter()
+            .filter(|(_, b)| b.type_name == "Channelizer")
+            .filter_map(|(id, b)| {
+                let p = b.params.as_ref();
+                let rate = p
+                    .and_then(|p| p.get("output_rate_hz"))
+                    .and_then(Value::as_f64)?;
+                let shift = p
+                    .and_then(|p| p.get("freq_shift_hz"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                Some(ChanMember {
+                    id: id.clone(),
+                    shift_hz: shift,
+                    rate_hz: rate,
+                })
+            })
+            .collect();
+        let anchor_shift_hz = if let Some(m) = members.iter().find(|m| m.id == "chan") {
+            m.shift_hz
+        } else {
+            let lo = members
+                .iter()
+                .map(|m| m.shift_hz)
+                .fold(f64::INFINITY, f64::min);
+            let hi = members
+                .iter()
+                .map(|m| m.shift_hz)
+                .fold(f64::NEG_INFINITY, f64::max);
+            lo.midpoint(hi)
+        };
+        (!members.is_empty()).then_some(Self {
+            members,
+            anchor_shift_hz,
+        })
+    }
+
+    /// Lowest and highest edge (Hz from the LO) of the members' channels.
+    fn edges(&self) -> (f64, f64) {
+        self.members
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
+                (
+                    lo.min(m.shift_hz - m.rate_hz / 2.0),
+                    hi.max(m.shift_hz + m.rate_hz / 2.0),
+                )
+            })
+    }
+
+    /// Total width the group occupies — what the dodge planner must fit
+    /// in the span. A single channel's width is its rate.
+    #[must_use]
+    pub fn width_hz(&self) -> f64 {
+        let (lo, hi) = self.edges();
+        hi - lo
+    }
+
+    /// Offset from the anchor to the centre of the occupied width. Zero
+    /// for a single channel or a symmetric group.
+    #[must_use]
+    pub fn centre_from_anchor_hz(&self) -> f64 {
+        let (lo, hi) = self.edges();
+        lo.midpoint(hi) - self.anchor_shift_hz
+    }
+
+    /// Every member's shift once the anchor sits at `anchor_shift_hz`.
+    #[must_use]
+    pub fn shifts_for_anchor(&self, anchor_shift_hz: f64) -> Vec<(String, f64)> {
+        self.members
+            .iter()
+            .map(|m| {
+                (
+                    m.id.clone(),
+                    m.shift_hz - self.anchor_shift_hz + anchor_shift_hz,
+                )
+            })
+            .collect()
+    }
+
+    /// The member a single-channel consumer (narrowband IQ tee) should use:
+    /// `chan`, or the only channelizer. `None` when the choice is ambiguous.
+    #[must_use]
+    pub fn primary_id(&self) -> Option<&str> {
+        match self.members.iter().find(|m| m.id == "chan") {
+            Some(m) => Some(&m.id),
+            None if self.members.len() == 1 => Some(&self.members[0].id),
+            None => None,
+        }
+    }
+}
+
 /// The IQ span (Hz) of a source that *replays a recording* — whose
 /// `center_freq_hz` is metadata, not an LO — or `None` for a real or
 /// synthesized radio. Retagging a replay's centre moves nothing, so a
@@ -332,6 +457,78 @@ mod tests {
 
     // Per-driver dodge / notch tables moved to `ferrite-sdr-tables` and are
     // tested there; `plan_tune` below takes the resolved ratio as a param.
+
+    // ── ChanGroup ──────────────────────────────────────────────────────
+    fn doc_with_chans(chans: &[(&str, f64, f64)]) -> ferrite_runtime::FlowgraphDoc {
+        let blocks: serde_json::Map<String, Value> = chans
+            .iter()
+            .map(|(id, shift, rate)| {
+                (
+                    (*id).to_string(),
+                    serde_json::json!({
+                        "type": "Channelizer",
+                        "params": {"freq_shift_hz": shift, "output_rate_hz": rate}
+                    }),
+                )
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({"name": "t", "environments": ["node"], "blocks": blocks, "wires": []}))
+            .unwrap()
+    }
+
+    #[test]
+    fn chan_group_single_channel_is_the_old_behaviour() {
+        let g = ChanGroup::from_doc(&doc_with_chans(&[("chan", 33_600.0, CR)])).unwrap();
+        assert_eq!(g.anchor_shift_hz, 33_600.0);
+        assert_eq!(g.width_hz(), CR);
+        assert_eq!(g.centre_from_anchor_hz(), 0.0);
+        assert_eq!(
+            g.shifts_for_anchor(1_000.0),
+            vec![("chan".to_string(), 1_000.0)]
+        );
+        assert_eq!(g.primary_id(), Some("chan"));
+    }
+
+    #[test]
+    fn chan_group_without_chan_anchors_on_the_midpoint() {
+        // ais: AIS-1 / AIS-2 at ±25 kHz around the dial.
+        let g = ChanGroup::from_doc(&doc_with_chans(&[
+            ("chan_a", -25_000.0, 25_000.0),
+            ("chan_b", 25_000.0, 25_000.0),
+        ]))
+        .unwrap();
+        assert_eq!(g.anchor_shift_hz, 0.0);
+        assert_eq!(g.width_hz(), 75_000.0);
+        // Dodged LO 52.5 kHz below the dial: both channels follow.
+        let s = g.shifts_for_anchor(52_500.0);
+        assert_eq!(
+            s,
+            vec![("chan_a".into(), 27_500.0), ("chan_b".into(), 77_500.0)]
+        );
+        assert_eq!(g.primary_id(), None);
+    }
+
+    #[test]
+    fn chan_group_anchors_on_chan_and_keeps_spacing() {
+        // digital-hf-20m: FT8 is `chan`, FT4 6 kHz up, WSPR 21.6 kHz up.
+        let g = ChanGroup::from_doc(&doc_with_chans(&[
+            ("chan", 0.0, 12_000.0),
+            ("chan_ft4", 6_000.0, 12_000.0),
+            ("chan_wspr", 21_600.0, 12_000.0),
+        ]))
+        .unwrap();
+        assert_eq!(g.width_hz(), 33_600.0);
+        assert_eq!(g.centre_from_anchor_hz(), 10_800.0);
+        let s = g.shifts_for_anchor(-8_400.0);
+        assert_eq!(s[0], ("chan".into(), -8_400.0));
+        assert_eq!(s[1], ("chan_ft4".into(), -2_400.0));
+        assert_eq!(s[2], ("chan_wspr".into(), 13_200.0));
+    }
+
+    #[test]
+    fn chan_group_none_without_channelizer() {
+        assert!(ChanGroup::from_doc(&doc_with_chans(&[])).is_none());
+    }
 
     // ── plan_tune ──────────────────────────────────────────────────────
     // chan_rate = 48 kHz, dodge ratio 0.7 (hackrf/sdrplay) → dodge = 33.6k,

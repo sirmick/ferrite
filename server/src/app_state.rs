@@ -1694,22 +1694,20 @@ impl AppState {
         let offset_ratio = self.resolve_offset_ratio(offset_ratio, &source).await;
         let composed = self.compose_full(&preset, &source).await?;
 
-        // First channelizer in the composed graph (preset convention:
-        // there's exactly one; AFC's `first_id_typed::<Channelizer>` makes
-        // the same assumption). Without a channelizer the dodge has no
+        // Every channelizer, moved as one rigid group (`ChanGroup`): the
+        // plan treats the group as a single channel as wide as all of it,
+        // centred on its occupied width, and `freq_hz` lands on the anchor
+        // (`chan`, or the midpoint). Without a channelizer the dodge has no
         // landing zone — fall back to writing src.center_freq_hz directly.
-        let chan: Option<(String, f64)> = composed
-            .blocks
-            .iter()
-            .find(|(_, b)| b.type_name == "Channelizer")
-            .and_then(|(id, b)| {
-                let rate = b
-                    .params
-                    .as_ref()
-                    .and_then(|p| p.get("output_rate_hz"))
-                    .and_then(serde_json::Value::as_f64)?;
-                Some((id.clone(), rate))
-            });
+        let group = crate::source_policy::ChanGroup::from_doc(&composed);
+        let to_centre = group
+            .as_ref()
+            .map_or(0.0, crate::source_policy::ChanGroup::centre_from_anchor_hz);
+        let chan_width = group
+            .as_ref()
+            .map(crate::source_policy::ChanGroup::width_hz);
+        // The plan aims at the group's centre, not the anchor.
+        let target_hz = freq_hz + to_centre;
 
         // The source's *known* current centre. `None` means it's never been
         // written (fresh device-select / preset default) — crucially NOT the
@@ -1761,8 +1759,8 @@ impl AppState {
             // A replay's centre is fixed: tune by moving the channel within
             // the recording's span, never by retagging the centre.
             let centre = cur_src_center.unwrap_or(0.0);
-            let half = span / 2.0 - chan.as_ref().map_or(0.0, |(_, r)| r / 2.0);
-            if (freq_hz - centre).abs() > half {
+            let half = span / 2.0 - chan_width.map_or(0.0, |w| w / 2.0);
+            if (target_hz - centre).abs() > half {
                 return Err(anyhow!(
                     "{freq_hz:.0} Hz is outside the replayed recording ({centre:.0} Hz ± {half:.0} Hz)"
                 ));
@@ -1770,17 +1768,17 @@ impl AppState {
             crate::source_policy::TunePlan {
                 src_center_hz: None,
                 src_rate_hz: None,
-                chan_shift_hz: chan.as_ref().map(|_| freq_hz - centre),
+                chan_shift_hz: chan_width.map(|_| target_hz - centre),
             }
         } else {
             crate::source_policy::plan_tune(
-                freq_hz,
+                target_hz,
                 span_hz,
                 offset_ratio,
                 keep_lo,
                 cur_src_center,
                 cur_rate,
-                chan.as_ref().map(|(_, rate)| *rate),
+                chan_width,
                 passband_hz,
             )
         };
@@ -1803,10 +1801,14 @@ impl AppState {
         // Channelizer hot-retune. apply_block_params routes non-`src` ids
         // through PresetMount::live_reconfigure_block, which the
         // Channelizer's `apply_live_params` honours for freq_shift_hz.
-        if let (Some(shift), Some((chan_id, _))) = (plan.chan_shift_hz, &chan) {
-            let chan_delta = serde_json::json!({ "freq_shift_hz": shift });
-            if let Some(plan) = self.apply_block_params(chan_id, chan_delta).await? {
-                last_plan = Some(plan);
+        // The plan's shift is the group centre's; each member keeps its
+        // offset from the anchor.
+        if let (Some(shift), Some(group)) = (plan.chan_shift_hz, &group) {
+            for (chan_id, member_shift) in group.shifts_for_anchor(shift - to_centre) {
+                let chan_delta = serde_json::json!({ "freq_shift_hz": member_shift });
+                if let Some(plan) = self.apply_block_params(&chan_id, chan_delta).await? {
+                    last_plan = Some(plan);
+                }
             }
         }
         Ok(last_plan)

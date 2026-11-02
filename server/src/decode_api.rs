@@ -175,13 +175,24 @@ fn offline_doc(
         }),
     };
     let mut doc = compose_source(preset, &source).map_err(|e| format!("compose: {e}"))?;
-    for decl in doc.blocks.values_mut() {
+    // A multi-channel preset (ais) keeps its members' spacing around
+    // `freq_hz`, exactly as a live tune does.
+    let shifts: std::collections::HashMap<String, f64> =
+        crate::source_policy::ChanGroup::from_doc(&doc)
+            .map(|g| {
+                g.shifts_for_anchor(freq_hz - rec.center_hz)
+                    .into_iter()
+                    .collect()
+            })
+            .unwrap_or_default();
+    for (id, decl) in &mut doc.blocks {
         if decl.type_name == "Channelizer" {
             let mut p = match decl.params.take() {
                 Some(Value::Object(m)) => m,
                 _ => Map::new(),
             };
-            p.insert("freq_shift_hz".into(), json!(freq_hz - rec.center_hz));
+            let shift = shifts.get(id).copied().unwrap_or(freq_hz - rec.center_hz);
+            p.insert("freq_shift_hz".into(), json!(shift));
             p.insert("input_rate_hz".into(), json!(rec.rate_hz));
             decl.params = Some(Value::Object(p));
         }
