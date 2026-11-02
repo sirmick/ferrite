@@ -626,16 +626,19 @@ pub async fn post_tune(
         keep_lo = req.keep_lo,
         "POST /api/tune"
     );
-    if state.stepped_active().await {
+    if let Some(mode) = state.mode_active().await {
         if !req.force {
             return Err(AppError::conflict(
                 "RADIO_BUSY",
-                "the spectrum analyzer owns the radio — leave it first \
-                 (POST /api/preset/return) or tune with force",
+                format!(
+                    "{} owns the radio — leave it first (POST /api/preset/return) or tune \
+                     with force",
+                    crate::app_state::mode_label(&mode)
+                ),
             ));
         }
         state
-            .return_from_stepped()
+            .return_from_mode()
             .await
             .map_err(|e| AppError::radio_or_bad_request("TUNE_FAILED", &e))?;
     }
@@ -1010,13 +1013,14 @@ pub async fn load_preset(
     }))
 }
 
-/// `POST /api/preset/return` — leave the spectrum analyzer: reload the
-/// receiver preset that was running when it was entered.
+/// `POST /api/preset/return` — leave a radio-owning mode (spectrum
+/// analyzer, trunk following): reload the receiver preset and source
+/// that were in use when it was entered.
 pub async fn return_preset(
     State(state): State<AppState>,
 ) -> Result<Json<LoadPresetResponse>, AppError> {
     let (doc, plan) = state
-        .return_from_stepped()
+        .return_from_mode()
         .await
         .map_err(|e| AppError::radio_or_bad_request("LOAD_PRESET_FAILED", &e))?;
     Ok(Json(LoadPresetResponse {

@@ -58,6 +58,7 @@ pub mod modulated_file_source;
 #[cfg(feature = "multimon")]
 pub mod morse;
 pub mod morse_audio_source;
+pub mod p25;
 #[cfg(feature = "multimon")]
 pub mod packet;
 #[cfg(feature = "multimon")]
@@ -151,6 +152,7 @@ pub use modulated_file_source::{ModulatedFileSource, ModulatedFileSourceParams};
 #[cfg(feature = "multimon")]
 pub use morse::{MorseDemod, MorseDemodParams};
 pub use morse_audio_source::{MorseAudioSource, MorseAudioSourceParams};
+pub use p25::{P25Control, P25ControlDecoder, P25ControlParams};
 #[cfg(feature = "multimon")]
 pub use packet::{PacketDemod, PacketDemodParams};
 #[cfg(feature = "multimon")]

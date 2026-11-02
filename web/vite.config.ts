@@ -3,10 +3,24 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 import { sveltekit } from '@sveltejs/kit/vite';
 import topLevelAwait from 'vite-plugin-top-level-await';
 import wasm from 'vite-plugin-wasm';
-import { defineConfig } from 'vite';
+import { realpathSync } from 'node:fs';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import { coopCoep } from './src/lib/vite/coop-coep';
 
 const ferritedTarget = process.env.FERRITED_URL ?? 'http://127.0.0.1:10001';
+
+// A feature worktree (`branches/<name>`) symlinks node_modules from the
+// primary checkout; Vite resolves the symlink and would refuse to serve
+// files outside the worktree (403, "disallowed MIME type"). Allow the
+// real locations too — in the primary checkout they are inside the
+// workspace already, so this widens nothing there.
+const realModules = ['../node_modules', 'node_modules'].flatMap((p) => {
+  try {
+    return [realpathSync(p)];
+  } catch {
+    return [];
+  }
+});
 
 export default defineConfig({
   // `basicSsl()` flips the dev server to HTTPS with an auto-generated
@@ -49,6 +63,9 @@ export default defineConfig({
     // dev server. Vite production builds aren't served by this config,
     // so there's no attack surface to widen.
     allowedHosts: true,
+    fs: {
+      allow: [searchForWorkspaceRoot(process.cwd()), ...realModules],
+    },
     proxy: {
       '/api': {
         target: ferritedTarget,

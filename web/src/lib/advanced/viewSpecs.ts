@@ -77,6 +77,15 @@ export const VIEW_SPECS: ViewSpec[] = [
     label: 'Calls',
     props: { kind: 'dsd', label: 'Calls' },
   },
+  // Trunk following (P25Trunk): who's talking on the system now and
+  // recent calls with playback — the companion to the wideband waterfall.
+  {
+    id: 'trunk',
+    pane: 'right',
+    defaultRight: true,
+    sink: 'trunk',
+    label: 'Trunk calls',
+  },
   // Speech-to-text. Advertised whenever the preset has an AudioSink (it
   // *could* be transcribed); picking it turns transcription on. Offered
   // only when no *left-pane decoder view* applies (see `paneViewsOf`):

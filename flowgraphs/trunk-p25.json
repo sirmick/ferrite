@@ -1,0 +1,109 @@
+{
+  "$schema": "https://ferrite.example/flowgraph-v1.json",
+  "name": "trunk-p25",
+  "category": "Trunking",
+  "label": "Trunk following \u2014 P25 (SVRCS, Santa Clara County)",
+  "description": "Follows a whole P25 trunked system at once from one 9.6 MS/s radio window: decodes the control channel, and every clear voice call it grants is cut out, decoded and saved \u2014 who talks, on which talkgroup, and what was said. Encrypted calls (police, sheriff) are shown but never decoded. Set up for SVRCS site 2 (774.20625 MHz).",
+  "radio_mode": "trunk",
+  "ai_notes": "Trunk following \u2014 a radio-owning mode, like the spectrum analyzer, that loads from the catalog like any preset: the radio takes the preset's 9.6 MS/s window (centre 772 MHz, station antenna / gain for it) and one P25Trunk block decodes the Phase 1 control channel (cc_hz) natively and follows voice on every clear grant inside the window \u2014 a DDC + dsd-fme helper per voice carrier, Phase II slots routed to their calls, speech mixed onto the audio and saved per call. Records land in the `trunk` store kind: system, iden, site, call (tg, src, freq_hz, slot, enc), end (duration_s, voice clear / encrypted / unverified, voiced_s, path) plus dsd-fme records tagged carrier_hz; the right pane's 'Trunk calls' view shows them. Defaults are SVRCS (Silicon Valley Regional Communications System, WACN BEE00 / SYSID 5E4) site 2; `trunk start <cc> --center X` overrides for another system or site, `trunk status` reads the picture, `trunk stop` (or loading another preset) leaves. Clear here: fire / EMS dispatch (2201, 2451, 2701, 2801) and VTA transit (4771\u20134798); police and sheriff are encrypted \u2014 metadata only.",
+  "signal_wiki_url": "https://www.sigidwiki.com/wiki/Project_25_(P25)",
+  "sample_path": "samples/sigidwiki/P25_trunked_SVRCS_VTA_light_rail.wav",
+  "signal_wiki_image": "samples/sigidwiki/images/P25_trunked_SVRCS_waterfall.png",
+  "environments": [
+    "node",
+    "browser"
+  ],
+  "blocks": {
+    "src": {
+      "type": "Source",
+      "placement": "node",
+      "params": {
+        "center_freq_hz": 772000000.0,
+        "sample_rate_hz": 9600000.0,
+        "bandwidth_hz": 8000000.0
+      },
+      "force_params": {
+        "sample_rate_hz": 9600000.0,
+        "agc": false
+      }
+    },
+    "tee": {
+      "type": "TeeIqF32",
+      "placement": "node"
+    },
+    "fft": {
+      "type": "FFT",
+      "placement": "node",
+      "params": {
+        "size": 65536,
+        "window": "hann",
+        "max_frames_per_second": 15
+      }
+    },
+    "logmag": {
+      "type": "LogMagU8",
+      "placement": "node",
+      "params": {
+        "size": 65536,
+        "alpha": 0.3
+      }
+    },
+    "trunk": {
+      "type": "P25Trunk",
+      "placement": "node",
+      "params": {
+        "max_carriers": 4,
+        "cc_hz": 774206250.0
+      }
+    },
+    "audio_resamp": {
+      "type": "RealF32Resamp",
+      "placement": "node",
+      "params": {
+        "output_rate_hz": 48000.0,
+        "stopband_db": 60.0
+      }
+    },
+    "audio": {
+      "type": "AudioSink",
+      "placement": "browser",
+      "params": {
+        "buffer_samples": 8192
+      }
+    }
+  },
+  "wires": [
+    [
+      "src.out",
+      "tee.in"
+    ],
+    [
+      "tee.out1",
+      "fft.in"
+    ],
+    [
+      "fft.out",
+      "logmag.in"
+    ],
+    [
+      "logmag.out",
+      "ui:fft"
+    ],
+    [
+      "tee.out0",
+      "trunk.in"
+    ],
+    [
+      "trunk.events",
+      "ui:trunk"
+    ],
+    [
+      "trunk.out",
+      "audio_resamp.in"
+    ],
+    [
+      "audio_resamp.out",
+      "audio.in"
+    ]
+  ]
+}

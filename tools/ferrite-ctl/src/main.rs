@@ -379,6 +379,35 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Trunk following — a radio-owning mode like the spectrum analyzer
+    /// (the `trunk-p25` preset, as the catalog loads it): `trunk start`
+    /// (optionally `<cc> --center X` to override the preset's system),
+    /// `trunk` (status: system, channel plan, calls in progress, recent
+    /// calls), `trunk stop`.
+    Trunk {
+        /// `start`, `status` (default) or `stop`.
+        #[arg(default_value = "status")]
+        action: String,
+        /// `start`: override the control channel (`774.20625M`).
+        cc: Option<String>,
+        /// `start`: override the window centre / LO; voice channels must
+        /// fall within ±3.8 MHz of it.
+        #[arg(long)]
+        center: Option<String>,
+        #[arg(long)]
+        antenna: Option<String>,
+        /// Gain dial, dB.
+        #[arg(long)]
+        gain: Option<f64>,
+        /// Control channel only — calls as metadata, no voice.
+        #[arg(long)]
+        no_voice: bool,
+        /// Voice carriers followed at once (default 4).
+        #[arg(long)]
+        carriers: Option<usize>,
+        #[arg(long)]
+        force: bool,
+    },
     /// The station profile: grid, callsign and the per-band front-end
     /// table `listen` / `sweep` apply. No flags prints it.
     Station {
@@ -894,6 +923,81 @@ fn print_text_or_json(v: &Value, json: bool) -> Result<()> {
 }
 
 /// Adapt an op's `McpError` into the CLI's `anyhow` error channel.
+/// Human-readable `trunk` status.
+fn print_trunk(v: &Value) {
+    let mhz = |x: &Value| {
+        x.as_f64()
+            .map_or("?".to_string(), |f| format!("{:.5}", f / 1e6))
+    };
+    let sys = &v["system"];
+    println!(
+        "trunk {} · CC {} MHz · window {} MHz",
+        if v["active"].as_bool() == Some(true) {
+            "ACTIVE"
+        } else {
+            "inactive"
+        },
+        mhz(&v["cc_hz"]),
+        v["window_hz"]
+            .as_array()
+            .map_or("?".to_string(), |w| format!(
+                "{}–{}",
+                mhz(&w[0]),
+                mhz(&w[1])
+            )),
+    );
+    if sys.is_object() {
+        println!("  {}", sys["text"].as_str().unwrap_or(""));
+    }
+    for i in v["idens"].as_array().into_iter().flatten() {
+        println!("  {}", i["text"].as_str().unwrap_or(""));
+    }
+    let calls = v["calls"].as_array().cloned().unwrap_or_default();
+    println!("calls in progress: {}", calls.len());
+    for c in &calls {
+        println!(
+            "  TG {:<6} src {:<10} {} MHz{} {}{}",
+            c["tg"],
+            c["src"].as_u64().map_or("?".to_string(), |s| s.to_string()),
+            mhz(&c["freq_hz"]),
+            c["slot"]
+                .as_u64()
+                .map_or(String::new(), |s| format!(" slot {}", s + 1)),
+            if c["enc"].as_bool() == Some(true) {
+                "ENC"
+            } else {
+                ""
+            },
+            if c["in_window"].as_bool() == Some(false) {
+                " (outside window)"
+            } else {
+                ""
+            },
+        );
+    }
+    let recent = v["recent_calls"].as_array().cloned().unwrap_or_default();
+    if !recent.is_empty() {
+        println!("recent calls:");
+        for c in &recent {
+            println!(
+                "  TG {:<6} {:>5.1} s {} MHz{}{}",
+                c["tg"],
+                c["duration_s"].as_f64().unwrap_or(0.0),
+                mhz(&c["freq_hz"]),
+                if c["enc"].as_bool() == Some(true) {
+                    " ENC"
+                } else {
+                    ""
+                },
+                c["path"].as_str().map_or(String::new(), |p| format!(
+                    "  voice {:.1} s -> {p}",
+                    c["voiced_s"].as_f64().unwrap_or(0.0)
+                )),
+            );
+        }
+    }
+}
+
 fn op_err(e: rmcp::ErrorData) -> anyhow::Error {
     anyhow!("{e}")
 }
@@ -1429,6 +1533,37 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     Ok(())
                 }
                 _ => emit(&v, json),
+            }
+        }
+        Cmd::Trunk {
+            action,
+            cc,
+            center,
+            antenna,
+            gain,
+            no_voice,
+            carriers,
+            force,
+        } => {
+            let v = server
+                .trunk_op(mcp::TrunkArgs {
+                    action: Some(action),
+                    cc_hz: parse_si_opt(cc.as_deref())?,
+                    center_hz: parse_si_opt(center.as_deref())?,
+                    antenna,
+                    gain_db: gain,
+                    voice: Some(!no_voice),
+                    max_carriers: carriers,
+                    force,
+                    note: None,
+                })
+                .await
+                .map_err(op_err)?;
+            if json {
+                emit(&v, json)
+            } else {
+                print_trunk(v.get("last").unwrap_or(&v));
+                Ok(())
             }
         }
         Cmd::Listen {

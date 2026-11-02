@@ -28,6 +28,7 @@ import FldigiView from './FldigiView.svelte';
 import JournalView from './JournalView.svelte';
 import TranscriptView from './TranscriptView.svelte';
 import CallLogView from './CallLogView.svelte';
+import TrunkView from './TrunkView.svelte';
 import {
   VIEW_SPECS,
   defaultRightOf,
@@ -61,6 +62,8 @@ function componentFor(id: string): Component<any> {
       return FldigiView;
     case 'calls:dsd':
       return CallLogView;
+    case 'trunk':
+      return TrunkView;
     case 'transcript':
       return TranscriptView;
     default:

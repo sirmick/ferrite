@@ -129,6 +129,12 @@ struct Inner {
     /// stepped preset) is left — stashed when it is entered. The v1
     /// "radio lease": the analyzer remembers whose radio it borrowed.
     return_preset: std::sync::Mutex<Option<String>>,
+    /// The operator's source config when a radio-owning mode was
+    /// entered — put back on return, so a mode's re-centring / antenna /
+    /// gain don't leak into the receiver.
+    return_source: std::sync::Mutex<Option<SourceConfig>>,
+    /// The trunk-following session in force (`/api/trunk`), if any.
+    trunk_session: std::sync::Mutex<Option<TrunkSession>>,
     /// The slug the running preset was loaded by (`ft8-ft8`). A variant
     /// doc keeps its base `name` (`ft8`), which isn't loadable on its
     /// own — so the analyzer stashes this, not `doc.name`.
@@ -226,6 +232,8 @@ impl AppState {
                 decoder_store,
                 preset_doc: RwLock::new(preset),
                 return_preset: std::sync::Mutex::new(None),
+                return_source: std::sync::Mutex::new(None),
+                trunk_session: std::sync::Mutex::new(None),
                 loaded_slug: std::sync::Mutex::new(None),
                 source_config: RwLock::new(source),
                 patch_gate: Mutex::new(()),
@@ -1034,10 +1042,11 @@ impl AppState {
         let doc = tokio::task::spawn_blocking(move || resolve_preset_doc(&dir, &slug))
             .await
             .map_err(|e| anyhow!("preset resolve task panicked: {e}"))??;
-        let stepped = ferrite_runtime::wants_stepped(&doc);
+        let mode = ferrite_runtime::radio_mode(&doc).is_some();
         let current = self.inner.preset_doc.read().await.clone();
-        if stepped && !ferrite_runtime::wants_stepped(&current) {
-            // Entering the analyzer: remember the receiver to return to.
+        if mode && ferrite_runtime::radio_mode(&current).is_none() {
+            // Entering a radio-owning mode (analyzer, trunk): remember
+            // the receiver — preset and source — to return to.
             let back = self
                 .loaded_slug()
                 .filter(|slug| slug_names_doc(slug, &current.name))
@@ -1047,19 +1056,127 @@ impl AppState {
                 .return_preset
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(back);
+            *self
+                .inner
+                .return_source
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(self.inner.source_config.read().await.clone());
         }
-        // A sweep pins its own rate (force_params); adopting it would
+        // A mode pins its own rate (force_params); adopting it would
         // leave the operator's radio at 10 MS/s when they come back.
-        if !stepped {
+        if !mode {
             self.adopt_preset_source_rate(&doc).await;
+        } else if !ferrite_runtime::wants_stepped(&doc) && current.name != doc.name {
+            // A streaming mode (trunk) is a place, not a filter: its
+            // window is the preset's own centre / rate / filter, on the
+            // station's antenna and gain for that centre. A receiver
+            // preset's `src` values stay hints (the live tuning wins).
+            self.adopt_mode_source(&doc).await;
         }
         let plan = self.patch_flowgraph(doc.clone()).await?;
+        if ferrite_runtime::radio_mode(&doc) == Some("trunk")
+            && ferrite_runtime::radio_mode(&current) != Some("trunk")
+        {
+            self.trunk_entered(&doc).await;
+        }
         *self
             .inner
             .loaded_slug
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name.to_string());
         Ok((doc, plan))
+    }
+
+    /// The source a streaming radio-mode preset declares — `src`
+    /// centre / rate / bandwidth — plus the station profile's antenna /
+    /// gain row for that centre, applied to the operator's source (which
+    /// `return_from_mode` restores). Best effort: a failure leaves the
+    /// live source and is logged.
+    async fn adopt_mode_source(&self, doc: &FlowgraphDoc) {
+        let Some(p) = doc
+            .blocks
+            .get(SOURCE_ID)
+            .and_then(|b| b.params.as_ref())
+            .and_then(serde_json::Value::as_object)
+        else {
+            return;
+        };
+        let mut delta = serde_json::Map::new();
+        for k in ["center_freq_hz", "sample_rate_hz", "bandwidth_hz"] {
+            if let Some(v) = p.get(k).filter(|v| v.is_number()) {
+                delta.insert(k.to_string(), v.clone());
+            }
+        }
+        if let Some(centre) = p.get("center_freq_hz").and_then(serde_json::Value::as_f64) {
+            let station = crate::station::load(&self.inner.decoder_store);
+            if let Some(row) = station.band_for(centre) {
+                delta.extend(row.src_params());
+            }
+        }
+        if delta.is_empty() {
+            return;
+        }
+        if let Err(e) = self.apply_src_params(delta).await {
+            tracing::warn!(error = %format!("{e:#}"), preset = %doc.name, "mode preset: source not adopted");
+        }
+    }
+
+    /// Where trunk following saves each call's speech: `<captures>/calls`,
+    /// else under /tmp; absolute, so records' `path` works from anywhere.
+    #[must_use]
+    pub fn calls_dir(&self) -> String {
+        let dir = self.captures_dir().map_or_else(
+            || PathBuf::from("/tmp/ferrite-captures/calls"),
+            |d| d.join("calls"),
+        );
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::canonicalize(&dir)
+            .unwrap_or(dir)
+            .display()
+            .to_string()
+    }
+
+    /// Entering trunk following (catalog, `trunk start`, AI — one path):
+    /// a fresh call log (calls left open by an earlier run never got
+    /// their `end`), recordings into [`Self::calls_dir`], and the session
+    /// (`/api/trunk` status) from the preset's own control channel and
+    /// centre.
+    async fn trunk_entered(&self, doc: &FlowgraphDoc) {
+        self.inner.decoder_store.reset_kind("trunk");
+        let dir = self.calls_dir();
+        let mut cc_hz = 0.0;
+        for (id, b) in &doc.blocks {
+            if b.type_name != "P25Trunk" {
+                continue;
+            }
+            cc_hz = b
+                .params
+                .as_ref()
+                .and_then(|p| p.get("cc_hz"))
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            if let Err(e) = self
+                .apply_block_params(id, serde_json::json!({ "record_dir": dir }))
+                .await
+            {
+                tracing::warn!(error = %format!("{e:#}"), "trunk: record_dir not set");
+            }
+        }
+        let center_hz = self
+            .inner
+            .source_config
+            .read()
+            .await
+            .params
+            .get("center_freq_hz")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(0.0);
+        self.set_trunk_session(Some(TrunkSession {
+            cc_hz,
+            center_hz,
+            started_ms: crate::decoder_store::now_ms(),
+        }));
     }
 
     /// The slug the running preset was loaded by, when it came through
@@ -1073,12 +1190,13 @@ impl AppState {
             .clone()
     }
 
-    /// Leave the spectrum analyzer: load the receiver preset that was
-    /// running when it was entered (`wbfm` if none was recorded). A no-op
-    /// returning the current doc when no stepped preset is loaded.
-    pub async fn return_from_stepped(&self) -> Result<(FlowgraphDoc, Option<ReconfigurePlan>)> {
+    /// Leave a radio-owning mode (the spectrum analyzer, trunk following):
+    /// load the receiver preset that was running when it was entered
+    /// (`wbfm` if none was recorded) and put the operator's source config
+    /// back. A no-op returning the current doc when no mode is loaded.
+    pub async fn return_from_mode(&self) -> Result<(FlowgraphDoc, Option<ReconfigurePlan>)> {
         let current = self.inner.preset_doc.read().await.clone();
-        if !ferrite_runtime::wants_stepped(&current) {
+        if ferrite_runtime::radio_mode(&current).is_none() {
             return Ok((current, None));
         }
         let name = self
@@ -1088,12 +1206,50 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .unwrap_or_else(|| "wbfm".to_string());
-        self.load_preset_by_name(&name).await
+        let source = self
+            .inner
+            .return_source
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if ferrite_runtime::radio_mode(&current) == Some("trunk") {
+            self.set_trunk_session(None);
+        }
+        let (doc, mut plan) = self.load_preset_by_name(&name).await?;
+        if let Some(src) = source {
+            if let Some(p) = self.patch_source(src).await? {
+                plan = Some(p);
+            }
+        }
+        Ok((doc, plan))
     }
 
     /// True while a stepped preset (the spectrum analyzer) owns the radio.
     pub async fn stepped_active(&self) -> bool {
         ferrite_runtime::wants_stepped(&*self.inner.preset_doc.read().await)
+    }
+
+    /// The trunk-following session (`/api/trunk`): where the window and
+    /// the control channel are, and when it began.
+    pub fn trunk_session(&self) -> Option<TrunkSession> {
+        *self
+            .inner
+            .trunk_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn set_trunk_session(&self, s: Option<TrunkSession>) {
+        *self
+            .inner
+            .trunk_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = s;
+    }
+
+    /// The radio-owning mode in force (`analyzer`, `trunk`), if any.
+    pub async fn mode_active(&self) -> Option<String> {
+        ferrite_runtime::radio_mode(&*self.inner.preset_doc.read().await).map(str::to_string)
     }
 
     /// A preset's `src.sample_rate_hz` is a *requirement* of its DSP
@@ -1866,6 +2022,26 @@ impl AppState {
                 0.0
             }
         }
+    }
+}
+
+/// A trunk-following session: the control channel, the window's centre
+/// (the LO) and when it began (store records before it are another
+/// session's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrunkSession {
+    pub cc_hz: f64,
+    pub center_hz: f64,
+    pub started_ms: u64,
+}
+
+/// How a radio-owning mode is named in messages ("the spectrum analyzer").
+#[must_use]
+pub fn mode_label(mode: &str) -> String {
+    match mode {
+        "analyzer" => "the spectrum analyzer".to_string(),
+        "trunk" => "trunk following".to_string(),
+        other => format!("the {other} mode"),
     }
 }
 
@@ -3328,7 +3504,7 @@ mod tests {
         assert_eq!(state.loaded_slug().as_deref(), Some("olivia-16-500"));
         state.load_preset_by_name("pan").await.unwrap();
         assert!(state.stepped_active().await);
-        let (doc, _) = state.return_from_stepped().await.unwrap();
+        let (doc, _) = state.return_from_mode().await.unwrap();
         assert_eq!(doc.name, "olivia");
         assert_eq!(state.loaded_slug().as_deref(), Some("olivia-16-500"));
     }

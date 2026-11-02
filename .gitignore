@@ -104,3 +104,6 @@ blocks/native/sherpa/vendor/sherpa-onnx/build-wasm-simd-asr/
 
 # Scratch session-resume prompts (local only)
 /PROMPT.md
+
+# Trunk-following per-call recordings (P25Trunk record_dir)
+/samples/calls/

@@ -271,6 +271,7 @@ pub fn split_for_environment(
         signal_wiki_image: doc.signal_wiki_image.clone(),
         signal_wiki_url: doc.signal_wiki_url.clone(),
         catalog_visible: doc.catalog_visible,
+        radio_mode: doc.radio_mode.clone(),
         blocks: new_blocks,
         wires: new_wires,
     })

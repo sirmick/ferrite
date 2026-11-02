@@ -293,17 +293,20 @@ pub async fn post_listen(
             "give freq_hz (the dial) or carrier_hz (the signal's centre) as a positive frequency",
         ));
     }
-    // 1. The radio: leave the analyzer only when asked to.
-    if state.stepped_active().await {
+    // 1. The radio: leave a radio-owning mode only when asked to.
+    if let Some(mode) = state.mode_active().await {
         if !req.force {
             return Err(AppError::conflict(
                 "RADIO_BUSY",
-                "the spectrum analyzer owns the radio — pass force=true to leave it",
+                format!(
+                    "{} owns the radio — pass force=true to leave it",
+                    crate::app_state::mode_label(&mode)
+                ),
             ));
         }
         if req.preset.is_none() {
             state
-                .return_from_stepped()
+                .return_from_mode()
                 .await
                 .map_err(|e| AppError::radio_or_bad_request("LISTEN_FAILED", &e))?;
         }
@@ -311,7 +314,8 @@ pub async fn post_listen(
     // 2. The preset.
     let mut loaded = false;
     if let Some(p) = &req.preset {
-        if state.loaded_slug().as_deref() != Some(p.as_str()) || state.stepped_active().await {
+        if state.loaded_slug().as_deref() != Some(p.as_str()) || state.mode_active().await.is_some()
+        {
             state
                 .load_preset_by_name(p)
                 .await
@@ -320,10 +324,13 @@ pub async fn post_listen(
         }
     }
     let doc = state.get_flowgraph().await;
-    if ferrite_runtime::wants_stepped(&doc) {
+    if let Some(mode) = ferrite_runtime::radio_mode(&doc) {
         return Err(AppError::bad_request(
             "LISTEN_REJECTED",
-            "that's the spectrum analyzer — listen needs a receiver preset",
+            format!(
+                "that's {} — listen needs a receiver preset",
+                crate::app_state::mode_label(mode)
+            ),
         ));
     }
     // The dial: given, or derived from the carrier under this preset.

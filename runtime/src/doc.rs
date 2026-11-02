@@ -220,6 +220,13 @@ pub struct FlowgraphDoc {
     /// (test canaries / dev graphs). Absent = visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_visible: Option<bool>,
+    /// A radio-owning mode (`trunk`): like the spectrum analyzer (whose
+    /// stepped `src` makes it the `analyzer` mode implicitly) it takes the
+    /// whole radio — `tune` / `listen` answer `RADIO_BUSY` unless forced,
+    /// and leaving it restores the receiver preset it displaced. See
+    /// [`crate::radio_mode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio_mode: Option<String>,
     /// Block id → declaration. `BTreeMap` keeps iteration deterministic
     /// (important for scheduler output ordering and for snapshot tests).
     pub blocks: BTreeMap<String, BlockInstanceDecl>,

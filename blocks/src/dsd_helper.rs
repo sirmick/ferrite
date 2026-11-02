@@ -432,8 +432,22 @@ pub fn unpack_voice(datagram: &[u8], out: &mut Vec<f32>) {
     }
 }
 
+/// A stereo dsd-fme datagram → per-slot mono f32 at 8 kHz (L = slot 1,
+/// R = slot 2).
+pub fn unpack_voice_slots(datagram: &[u8], left: &mut Vec<f32>, right: &mut Vec<f32>) {
+    const S: f32 = 1.0 / 32768.0;
+    for (i, b) in datagram.as_chunks::<2>().0.iter().enumerate() {
+        let v = f32::from(i16::from_le_bytes(*b)) * S;
+        if i % 2 == 0 {
+            left.push(v);
+        } else {
+            right.push(v);
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-mod native {
+pub mod native {
     use std::collections::VecDeque;
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream, UdpSocket};
@@ -457,7 +471,12 @@ mod native {
 
     pub struct Worker {
         pub tap: Arc<Mutex<SpscRing<f32>>>,
+        /// Synthesised 8 kHz speech — both TDMA slots summed, or slot 1
+        /// alone when spawned with [`Worker::spawn_split`].
         pub voice: Arc<Mutex<VecDeque<f32>>>,
+        /// Slot 2's speech, for a [`Worker::spawn_split`] helper (a trunk
+        /// follower's Phase II carrier: two calls, one per slot).
+        pub voice_r: Option<Arc<Mutex<VecDeque<f32>>>>,
         pub events: Arc<Mutex<Vec<String>>>,
         pub dropped: Arc<AtomicU64>,
         pub alive: Arc<AtomicBool>,
@@ -539,6 +558,18 @@ mod native {
 
     impl Worker {
         pub fn spawn(helper: &Path, mode_flag: &str, extra_args: &str) -> Self {
+            Self::spawn_inner(helper, mode_flag, extra_args, false)
+        }
+
+        /// Like [`Self::spawn`], but TDMA slot 1 lands in `voice` and slot
+        /// 2 in `voice_r` instead of being summed.
+        pub fn spawn_split(helper: &Path, mode_flag: &str, extra_args: &str) -> Self {
+            Self::spawn_inner(helper, mode_flag, extra_args, true)
+        }
+
+        fn spawn_inner(helper: &Path, mode_flag: &str, extra_args: &str, split: bool) -> Self {
+            let voice_r =
+                split.then(|| Arc::new(Mutex::new(VecDeque::with_capacity(VOICE_CAPACITY))));
             let tap = Arc::new(Mutex::new(SpscRing::new(TAP_CAPACITY)));
             let voice = Arc::new(Mutex::new(VecDeque::with_capacity(VOICE_CAPACITY)));
             let events = Arc::new(Mutex::new(Vec::new()));
@@ -557,6 +588,7 @@ mod native {
                 return Self {
                     tap,
                     voice,
+                    voice_r,
                     events,
                     dropped,
                     alive,
@@ -622,6 +654,7 @@ mod native {
                     return Self {
                         tap,
                         voice,
+                        voice_r,
                         events,
                         dropped,
                         alive,
@@ -762,8 +795,12 @@ mod native {
 
             // Voice back from the helper.
             {
-                let (voice, stop, events) =
-                    (Arc::clone(&voice), Arc::clone(&stop), Arc::clone(&events));
+                let (voice, voice_r, stop, events) = (
+                    Arc::clone(&voice),
+                    voice_r.clone(),
+                    Arc::clone(&stop),
+                    Arc::clone(&events),
+                );
                 let _ = udp.set_read_timeout(Some(Duration::from_millis(50)));
                 handles.push(thread::spawn(move || {
                     let mut buf = [0_u8; 4_096];
@@ -798,13 +835,26 @@ mod native {
                                 }
                                 last_rx = Some(now);
                                 pcm.clear();
-                                unpack_voice(&buf[..n], &mut pcm);
-                                let mut q = voice.lock().unwrap();
-                                for &s in &pcm {
-                                    if q.len() >= VOICE_CAPACITY {
-                                        q.pop_front();
+                                let push = |q: &Mutex<VecDeque<f32>>, it: &mut dyn Iterator<Item = f32>| {
+                                    let mut q = q.lock().unwrap();
+                                    for s in it {
+                                        if q.len() >= VOICE_CAPACITY {
+                                            q.pop_front();
+                                        }
+                                        q.push_back(s);
                                     }
-                                    q.push_back(s);
+                                };
+                                match &voice_r {
+                                    Some(vr) if n == 1280 || n == 640 => {
+                                        let (mut l, mut r) = (Vec::new(), Vec::new());
+                                        super::unpack_voice_slots(&buf[..n], &mut l, &mut r);
+                                        push(&voice, &mut l.into_iter());
+                                        push(vr, &mut r.into_iter());
+                                    }
+                                    _ => {
+                                        unpack_voice(&buf[..n], &mut pcm);
+                                        push(&voice, &mut pcm.drain(..));
+                                    }
                                 }
                             }
                             _ => {}
@@ -816,6 +866,7 @@ mod native {
             Self {
                 tap,
                 voice,
+                voice_r,
                 events,
                 dropped,
                 alive,

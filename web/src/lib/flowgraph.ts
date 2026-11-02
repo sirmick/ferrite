@@ -57,6 +57,9 @@ export interface FlowgraphDoc {
    *  diagnostic flowgraphs, and other internal-only presets so they
    *  stay loadable from the CLI / API without cluttering the UI. */
   readonly catalog_visible?: boolean;
+  /** A radio-owning mode (`trunk`) — like the spectrum analyzer, it
+   *  takes the whole radio until left. Mirrors the Rust doc field. */
+  readonly radio_mode?: string;
   /** 2-level catalog grouping key (e.g. "RTTY", "Olivia", "WSPR"). See
    *  `docs/14-fldigi-catalog-variants.md`. Optional during rollout. */
   readonly category?: string;

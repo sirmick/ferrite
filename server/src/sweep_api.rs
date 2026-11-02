@@ -567,7 +567,7 @@ pub async fn post_sweep(
     let mut restored = false;
     if req.restore {
         state
-            .return_from_stepped()
+            .return_from_mode()
             .await
             .map_err(|e| AppError::radio_or_bad_request("SWEEP_FAILED", &e))?;
         restored = true;
