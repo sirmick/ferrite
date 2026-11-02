@@ -1,0 +1,128 @@
+// Pure fold of the `trunk` decoder kind (P25Trunk records) into what the
+// trunk calls pane shows: the system identity, calls on air now, and
+// recent calls. The kind also carries the voice helpers' own dsd-fme
+// records (`t: "dsd"`); only the tracker's (`t: "trunk"`) count.
+
+export interface TrunkRecord {
+  t?: string;
+  event?: string;
+  wacn?: string;
+  sysid?: string;
+  nac?: string;
+  rfss?: number;
+  site?: number;
+  tg?: number;
+  src?: number;
+  ch?: string;
+  freq_hz?: number;
+  slot?: number;
+  enc?: boolean;
+  emergency?: boolean;
+  kind?: string;
+  duration_s?: number;
+  voice?: 'clear' | 'encrypted' | 'unverified';
+  voiced_s?: number;
+  path?: string;
+  text?: string;
+}
+
+/** A store record (`data` is the block's JSON, untyped on the wire). */
+export interface Seen {
+  seq: number;
+  at_ms: number;
+  data: unknown;
+}
+
+export interface Call {
+  key: string;
+  tg: number;
+  src?: number;
+  freqHz?: number;
+  /** 1-based TDMA slot, for display. */
+  slot?: number;
+  kind: string;
+  /** `true` encrypted, `false` known clear, `undefined` not known yet. */
+  enc?: boolean;
+  emergency: boolean;
+  startedMs: number;
+  endedMs?: number;
+  durationS?: number;
+  voice?: TrunkRecord['voice'];
+  voicedS?: number;
+  /** Bare WAV file name, for `/api/trunk/audio/<file>`. */
+  file?: string;
+}
+
+export interface TrunkPicture {
+  system?: TrunkRecord;
+  onAir: Call[];
+  recent: Call[];
+  /** Talkgroups seen encrypted at least once. */
+  encTalkgroups: Set<number>;
+}
+
+const callKey = (d: TrunkRecord) => `${d.tg}/${d.ch ?? ''}`;
+
+function base(d: TrunkRecord, atMs: number): Call {
+  return {
+    key: callKey(d),
+    tg: d.tg ?? 0,
+    src: d.src,
+    freqHz: d.freq_hz,
+    slot: d.slot === undefined ? undefined : d.slot + 1,
+    kind: d.kind ?? 'group',
+    enc: d.enc,
+    emergency: d.emergency === true,
+    startedMs: atMs,
+  };
+}
+
+/** `recentMax` most recent ended calls, newest first. */
+export function foldTrunk(records: ReadonlyArray<Seen>, recentMax = 50): TrunkPicture {
+  let system: TrunkRecord | undefined;
+  const live = new Map<string, Call>();
+  const ended: Call[] = [];
+  const encTalkgroups = new Set<number>();
+  for (const r of records) {
+    const d = (r.data ?? {}) as TrunkRecord;
+    if (d.t !== 'trunk') continue;
+    if (d.enc === true && d.tg !== undefined) encTalkgroups.add(d.tg);
+    switch (d.event) {
+      case 'system':
+        system = d;
+        break;
+      case 'call':
+        live.set(callKey(d), base(d, r.at_ms));
+        break;
+      case 'end': {
+        const k = callKey(d);
+        const start = live.get(k);
+        live.delete(k);
+        ended.push({
+          ...(start ?? base(d, r.at_ms - (d.duration_s ?? 0) * 1000)),
+          src: d.src ?? start?.src,
+          enc: d.enc ?? start?.enc,
+          endedMs: r.at_ms,
+          durationS: d.duration_s,
+          voice: d.voice,
+          voicedS: d.voiced_s,
+          file: d.path?.split('/').pop(),
+        });
+        break;
+      }
+    }
+  }
+  const mark = (c: Call): Call =>
+    c.enc === undefined && encTalkgroups.has(c.tg) ? { ...c, enc: true } : c;
+  return {
+    system,
+    onAir: [...live.values()].map(mark).sort((a, b) => a.startedMs - b.startedMs),
+    recent: ended.slice(-recentMax).reverse().map(mark),
+    encTalkgroups,
+  };
+}
+
+/** `770.83125` (MHz, 5 decimals) or `?`. */
+export function mhz(hz: number | undefined): string {
+  return hz === undefined ? '?' : (hz / 1e6).toFixed(5);
+}

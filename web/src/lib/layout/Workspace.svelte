@@ -93,19 +93,31 @@
   // with it; leaving such a preset drops back to the channel view so a
   // stale view id never blanks the column. The operator can change it
   // freely afterwards.
+  //
+  // The sinks arrive incrementally (the FFT before a decoder's `ui:`
+  // stream), so the default is applied when it *becomes* available —
+  // still once per preset. Deciding on the first non-empty sink map
+  // missed late ones (trunk mode opened with the right column off).
   let defaultedFor = '';
+  let defaultApplied = false;
   $effect(() => {
     const name = pipeline.flowgraph?.name ?? '';
-    if (!name || name === defaultedFor) return;
+    if (!name) return;
     // Wait for the composed graph (sinks) of this preset.
     if (Object.keys(pipeline.uiSinks).length === 0) return;
-    defaultedFor = name;
+    if (name !== defaultedFor) {
+      defaultedFor = name;
+      defaultApplied = false;
+      const current = clientControls.get('client.workspace.rightPane');
+      if (!defaultRightView(viewCtx) && !['off', 'channel', 'signals'].includes(current)) {
+        void applyControl('client.workspace.rightPane', 'channel');
+      }
+    }
+    if (defaultApplied) return;
     const def = defaultRightView(viewCtx);
-    const current = clientControls.get('client.workspace.rightPane');
     if (def) {
+      defaultApplied = true;
       void applyControl('client.workspace.rightPane', def.id);
-    } else if (!['off', 'channel', 'signals'].includes(current)) {
-      void applyControl('client.workspace.rightPane', 'channel');
     }
   });
 

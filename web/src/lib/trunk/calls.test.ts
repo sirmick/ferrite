@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { foldTrunk, mhz, type Seen, type TrunkRecord } from './calls';
+
+let seq = 0;
+const rec = (at_ms: number, data: TrunkRecord): Seen => ({ seq: ++seq, at_ms, data });
+
+describe('foldTrunk', () => {
+  it('pairs calls with their ends and keeps the rest on air', () => {
+    const p = foldTrunk([
+      rec(1, { t: 'trunk', event: 'system', wacn: 'BEE00', sysid: '5E4', site: 2 }),
+      rec(2, { t: 'trunk', event: 'call', tg: 2801, ch: '3584', freq_hz: 770_831_250, slot: 0 }),
+      rec(3, { t: 'trunk', event: 'call', tg: 1551, ch: '3585', slot: 1, enc: true, src: 7 }),
+      rec(9, {
+        t: 'trunk',
+        event: 'end',
+        tg: 2801,
+        ch: '3584',
+        duration_s: 6.5,
+        voice: 'clear',
+        voiced_s: 4.2,
+        path: '/x/calls/1793587397243-tg2801.wav',
+      }),
+    ]);
+    expect(p.system?.wacn).toBe('BEE00');
+    expect(p.onAir.map((c) => c.tg)).toEqual([1551]);
+    expect(p.onAir[0].slot).toBe(2);
+    expect(p.onAir[0].enc).toBe(true);
+    expect(p.recent[0]).toMatchObject({
+      tg: 2801,
+      startedMs: 2,
+      endedMs: 9,
+      voice: 'clear',
+      file: '1793587397243-tg2801.wav',
+      slot: 1,
+    });
+  });
+
+  it('ignores the voice helpers dsd records on the same kind', () => {
+    const p = foldTrunk([rec(1, { t: 'dsd', event: 'call', tg: 99 })]);
+    expect(p.onAir).toEqual([]);
+  });
+
+  it('marks a later call encrypted once its talkgroup was seen encrypted', () => {
+    const p = foldTrunk([
+      rec(1, { t: 'trunk', event: 'end', tg: 1801, ch: 'A', enc: true }),
+      rec(2, { t: 'trunk', event: 'call', tg: 1801, ch: 'B' }),
+    ]);
+    expect(p.onAir[0].enc).toBe(true);
+  });
+
+  it('formats MHz', () => {
+    expect(mhz(770_831_250)).toBe('770.83125');
+    expect(mhz(undefined)).toBe('?');
+  });
+});

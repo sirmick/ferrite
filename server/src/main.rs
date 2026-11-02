@@ -558,6 +558,7 @@ async fn main() -> Result<()> {
                 .post(trunk_api::post_trunk)
                 .delete(trunk_api::delete_trunk),
         )
+        .route("/api/trunk/audio/:file", get(trunk_api::get_call_audio))
         .route("/api/decode", post(decode_api::post_decode))
         .route("/api/emitters", get(emitters::get_emitters))
         .route(

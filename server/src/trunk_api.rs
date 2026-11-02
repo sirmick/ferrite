@@ -176,6 +176,12 @@ pub async fn post_trunk(
             .await
             .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
     }
+    // A new session starts a fresh call log: calls left open by a
+    // previous run (pipeline stopped, daemon restarted) never got their
+    // `end` and would show as on air forever. Recordings stay on disk.
+    if mode.as_deref() != Some("trunk") {
+        state.decoder_store().reset_kind("trunk");
+    }
     state.set_trunk_session(Some(crate::app_state::TrunkSession {
         cc_hz: req.cc_hz,
         center_hz: center,
@@ -187,6 +193,32 @@ pub async fn post_trunk(
         "band": row.and_then(|r| r.label),
     });
     Ok(Json(out))
+}
+
+/// `GET /api/trunk/audio/:file` — one recorded call (`<ms>-tg<TG>.wav`)
+/// from the calls directory, for the calls pane's play button. Only bare
+/// file names of that shape are served.
+pub async fn get_call_audio(
+    State(state): State<AppState>,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    use axum::response::IntoResponse;
+    let ok = file.ends_with(".wav")
+        && file
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        && !file.contains("..");
+    if !ok {
+        return Err(AppError::bad_request(
+            "TRUNK_AUDIO",
+            "not a call recording name",
+        ));
+    }
+    let path = std::path::Path::new(&calls_dir(&state)).join(&file);
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|e| AppError::not_found("TRUNK_AUDIO", format!("{file}: {e}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "audio/wav")], bytes).into_response())
 }
 
 /// `GET /api/trunk`.
