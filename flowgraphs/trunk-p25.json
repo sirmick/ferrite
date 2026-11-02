@@ -3,10 +3,10 @@
   "name": "trunk-p25",
   "category": "Tools",
   "label": "Trunk following (P25)",
-  "description": "Follows a P25 trunked system from one full-bandwidth radio window — the trunk-following mode's engine.",
+  "description": "Follows a P25 trunked system from one full-bandwidth radio window \u2014 the trunk-following mode's engine.",
   "catalog_visible": false,
   "radio_mode": "trunk",
-  "ai_notes": "Trunk following (a radio-owning mode, like the spectrum analyzer): the radio runs at 9.6 MS/s across the system and `chan_cc` + `cc` (P25Control) decode its Phase 1 control channel. Records land in the `trunk` store kind: system (WACN / SYSID / NAC / RFSS / site), iden (the channel plan), site (adjacent / secondary control channels), call (talkgroup, source unit, freq_hz, Phase II slot, enc) and end (with duration). Enter / leave / read it with the `trunk` verb (`trunk start <cc>`, `trunk status`, `trunk stop`) rather than loading this preset by hand — start places the window and the control-channel offset. Encrypted calls are metadata only.",
+  "ai_notes": "Trunk following (a radio-owning mode, like the spectrum analyzer): the radio runs at 9.6 MS/s across the system and one P25Trunk block decodes its Phase 1 control channel natively and follows voice on every clear grant inside the window \u2014 a DDC + dsd-fme helper per voice carrier, Phase II slots routed to their calls, speech mixed onto the audio and saved per call. Records land in the `trunk` store kind: system, iden, site, call (tg, src, freq_hz, slot, enc), end (duration_s, voiced_s, path to the call's WAV) plus dsd-fme call / voice records tagged carrier_hz. Enter / leave / read it with the `trunk` verb (`trunk start <cc> --center X`, `trunk status`, `trunk stop`) rather than loading this preset by hand. Encrypted calls are metadata only.",
   "environments": [
     "node",
     "browser"
@@ -46,28 +46,29 @@
         "alpha": 0.3
       }
     },
-    "chan_cc": {
-      "type": "Channelizer",
+    "trunk": {
+      "type": "P25Trunk",
       "placement": "node",
       "params": {
         "input_rate_hz": 9600000.0,
+        "cc_shift_hz": 2206250.0,
+        "center_freq_hz": 772000000.0,
+        "max_carriers": 4
+      }
+    },
+    "audio_resamp": {
+      "type": "RealF32Resamp",
+      "placement": "node",
+      "params": {
         "output_rate_hz": 48000.0,
-        "freq_shift_hz": 2206250.0
+        "stopband_db": 60.0
       }
     },
-    "fm_cc": {
-      "type": "FmDemod",
-      "placement": "node",
+    "audio": {
+      "type": "AudioSink",
+      "placement": "browser",
       "params": {
-        "sample_rate_hz": 48000,
-        "max_deviation_hz": 5000
-      }
-    },
-    "cc": {
-      "type": "P25Control",
-      "placement": "node",
-      "params": {
-        "sample_rate_hz": 48000.0
+        "buffer_samples": 8192
       }
     }
   },
@@ -75,10 +76,6 @@
     [
       "src.out",
       "tee.in"
-    ],
-    [
-      "tee.out0",
-      "chan_cc.in"
     ],
     [
       "tee.out1",
@@ -93,16 +90,20 @@
       "ui:fft"
     ],
     [
-      "chan_cc.out",
-      "fm_cc.in"
+      "tee.out0",
+      "trunk.in"
     ],
     [
-      "fm_cc.out",
-      "cc.in"
-    ],
-    [
-      "cc.events",
+      "trunk.events",
       "ui:trunk"
+    ],
+    [
+      "trunk.out",
+      "audio_resamp.in"
+    ],
+    [
+      "audio_resamp.out",
+      "audio.in"
     ]
   ]
 }

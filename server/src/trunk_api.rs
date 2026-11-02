@@ -4,10 +4,10 @@
 //! recent calls), `DELETE` leaves it and restores the receiver.
 //!
 //! The mode is the `trunk-p25` preset (`radio_mode: "trunk"`): the radio
-//! runs at [`TRUNK_RATE_HZ`] across the system and a channelizer feeds
-//! the control channel to `P25Control`, whose records land in the `trunk`
-//! store kind. Calls are metadata for now; the per-call channel bank and
-//! voice follow (`docs/plans/trunking.md`).
+//! runs at [`TRUNK_RATE_HZ`] across the system and one `P25Trunk` block
+//! decodes the control channel and follows voice on clear grants (a DDC +
+//! dsd-fme per carrier); its records land in the `trunk` store kind and
+//! each call's speech in `<captures>/calls/`.
 //!
 //! Lease: entering takes the radio from a running receiver only with
 //! `force` (409 `RADIO_BUSY` otherwise), exactly like `sweep`.
@@ -54,9 +54,31 @@ pub struct TrunkReq {
     pub gain_db: Option<f64>,
     #[serde(default)]
     pub station: Option<bool>,
+    /// Follow voice on clear grants (default true; `false` = control
+    /// channel only, calls as metadata).
+    #[serde(default)]
+    pub voice: Option<bool>,
+    /// Voice carriers followed at once (default 4; a Phase II carrier
+    /// carries two calls).
+    #[serde(default)]
+    pub max_carriers: Option<usize>,
     /// Take the radio from a running receiver / the analyzer.
     #[serde(default)]
     pub force: bool,
+}
+
+/// Where per-call WAVs go: `<captures>/calls`, else under /tmp.
+fn calls_dir(state: &AppState) -> String {
+    let dir = state.captures_dir().map_or_else(
+        || std::path::PathBuf::from("/tmp/ferrite-captures/calls"),
+        |d| d.join("calls"),
+    );
+    // Absolute, so the records' `path` is usable from any caller.
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::canonicalize(&dir)
+        .unwrap_or(dir)
+        .display()
+        .to_string()
 }
 
 /// `POST /api/trunk`.
@@ -135,8 +157,17 @@ pub async fn post_trunk(
         .apply_src_params(src)
         .await
         .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
+    let mut follow = json!({
+        "cc_shift_hz": req.cc_hz - center,
+        "center_freq_hz": center,
+        "record_dir": calls_dir(&state),
+        "voice": req.voice.unwrap_or(true),
+    });
+    if let Some(n) = req.max_carriers {
+        follow["max_carriers"] = json!(n.min(16));
+    }
     state
-        .apply_block_params("chan_cc", json!({ "freq_shift_hz": req.cc_hz - center }))
+        .apply_block_params("trunk", follow)
         .await
         .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
     if state.status().await != PipelineStatus::Running {
@@ -220,7 +251,16 @@ fn summarize(
         (Some((c, half)), Some(f)) => Value::Bool((f - c).abs() <= half),
         _ => Value::Null,
     };
+    let mut recorded = 0u64;
     for (at_ms, d) in records {
+        // dsd-fme's own records (t = "dsd", per voice carrier) share the
+        // kind; only the tracker's describe the system.
+        if d["t"].as_str() != Some("trunk") {
+            continue;
+        }
+        if d["event"] == "end" && d.get("path").is_some() {
+            recorded += 1;
+        }
         match d["event"].as_str().unwrap_or("") {
             "system" => system = d.clone(),
             "iden" => {
@@ -267,6 +307,7 @@ fn summarize(
         "calls": calls.into_values().collect::<Vec<_>>(),
         "recent_calls": recent,
         "talkgroups": talkgroups,
+        "recorded_calls": recorded,
     })
 }
 
@@ -282,18 +323,23 @@ mod tests {
             started_ms: 0,
         };
         let recs = vec![
-            (1, json!({"event":"system","wacn":"BEE00","sysid":"5E4"})),
+            (
+                1,
+                json!({"t":"trunk","event":"system","wacn":"BEE00","sysid":"5E4"}),
+            ),
             (
                 2,
-                json!({"event":"call","tg":1558,"ch":"3584","freq_hz":770_831_250.0,"enc":false}),
+                json!({"t":"trunk","event":"call","tg":1558,"ch":"3584","freq_hz":770_831_250.0}),
             ),
             (
                 3,
-                json!({"event":"call","tg":1801,"ch":"3585","freq_hz":776_831_250.0,"enc":true}),
+                json!({"t":"trunk","event":"call","tg":1801,"ch":"3585","freq_hz":776_831_250.0,"enc":true}),
             ),
+            // A dsd-fme record on the same kind must not count as a call.
+            (4, json!({"t":"dsd","event":"call","tgt":"99"})),
             (
                 9,
-                json!({"event":"end","tg":1558,"ch":"3584","duration_s":4.5,"enc":false}),
+                json!({"t":"trunk","event":"end","tg":1558,"ch":"3584","duration_s":4.5,"path":"/x.wav"}),
             ),
         ];
         let v = summarize(true, Some(&s), Some((772_000_000.0, USABLE_HALF_HZ)), &recs);
@@ -305,5 +351,6 @@ mod tests {
         assert_eq!(v["recent_calls"][0]["started_ms"], 2);
         assert_eq!(v["talkgroups"][0]["tg"], 1558);
         assert_eq!(v["talkgroups"][0]["airtime_s"], 4.5);
+        assert_eq!(v["recorded_calls"], 1);
     }
 }

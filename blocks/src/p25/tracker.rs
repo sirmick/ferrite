@@ -129,6 +129,17 @@ impl TrunkTracker {
             .collect()
     }
 
+    /// dsd-fme's `-X` Phase II parameters (WACN, SYSID, NAC as one hex
+    /// string, `BEE005E45E2`) once the control channel has named them —
+    /// a single-frequency Phase II decoder can't descramble without them.
+    #[must_use]
+    pub fn p2_params(&self) -> Option<String> {
+        Some(format!(
+            "{:05X}{:03X}{:03X}",
+            self.wacn?, self.sysid?, self.nac?
+        ))
+    }
+
     /// Frequency and slot of `ch`, once its iden is known.
     #[must_use]
     pub fn resolve(&self, ch: Channel) -> Option<(f64, u8)> {

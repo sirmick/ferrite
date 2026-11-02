@@ -9,6 +9,8 @@
 pub mod fec;
 pub mod frame;
 pub mod tracker;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod trunk;
 pub mod tsbk;
 
 use anyhow::Result;

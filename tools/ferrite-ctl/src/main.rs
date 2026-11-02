@@ -400,6 +400,12 @@ enum Cmd {
         /// Don't apply the station profile's row.
         #[arg(long)]
         no_station: bool,
+        /// Control channel only — calls as metadata, no voice.
+        #[arg(long)]
+        no_voice: bool,
+        /// Voice carriers followed at once (default 4).
+        #[arg(long)]
+        carriers: Option<usize>,
         #[arg(long)]
         force: bool,
     },
@@ -975,7 +981,7 @@ fn print_trunk(v: &Value) {
         println!("recent calls:");
         for c in &recent {
             println!(
-                "  TG {:<6} {:>5.1} s {} MHz{}",
+                "  TG {:<6} {:>5.1} s {} MHz{}{}",
                 c["tg"],
                 c["duration_s"].as_f64().unwrap_or(0.0),
                 mhz(&c["freq_hz"]),
@@ -984,6 +990,10 @@ fn print_trunk(v: &Value) {
                 } else {
                     ""
                 },
+                c["path"].as_str().map_or(String::new(), |p| format!(
+                    "  voice {:.1} s -> {p}",
+                    c["voiced_s"].as_f64().unwrap_or(0.0)
+                )),
             );
         }
     }
@@ -1533,6 +1543,8 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             antenna,
             gain,
             no_station,
+            no_voice,
+            carriers,
             force,
         } => {
             let v = server
@@ -1543,6 +1555,8 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     antenna,
                     gain_db: gain,
                     station: Some(!no_station),
+                    voice: Some(!no_voice),
+                    max_carriers: carriers,
                     force,
                     note: None,
                 })
