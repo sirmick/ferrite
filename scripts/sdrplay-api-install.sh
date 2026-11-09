@@ -49,6 +49,10 @@ sudo -n install -m 755 "$TMP/$ARCH/sdrplay_apiService" "$SVC/sdrplay_apiService"
 cp -f "$TMP/sdrplay_license.txt" "$HOME/sdrplay_license.txt"
 
 # udev: world-rw for every RSP model (same list as the vendor script).
+# Containers without udev (e.g. an Incus box with USB passed through —
+# the host already sets the node's owner) skip this block.
+if [ -d /etc/udev ]; then
+sudo -n mkdir -p /etc/udev/rules.d
 sudo -n tee /etc/udev/rules.d/66-sdrplay.rules >/dev/null <<'EOF'
 SUBSYSTEM=="usb",ENV{DEVTYPE}=="usb_device",ATTRS{idVendor}=="1df7",ATTRS{idProduct}=="2500",MODE:="0666"
 SUBSYSTEM=="usb",ENV{DEVTYPE}=="usb_device",ATTRS{idVendor}=="1df7",ATTRS{idProduct}=="3000",MODE:="0666"
@@ -89,6 +93,9 @@ EOF
 fi
 sudo -n udevadm control --reload-rules || true
 sudo -n udevadm trigger || true
+else
+  echo ">>> no /etc/udev — skipping udev rules (device node perms are the host's job)"
+fi
 
 # systemd unit — verbatim from the vendor script.
 if systemctl --version >/dev/null 2>&1; then
