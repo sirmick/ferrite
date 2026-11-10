@@ -173,3 +173,22 @@ matters to an agent, status.
     **Fixed:** the verdict needs a FEC-verified burst (LC or embedded
     LC); otherwise "no verified DMR — N raw sync matches but no burst
     passed FEC: noise or an idle channel".
+
+## 2026-11-10 — navtex / wefax
+
+28. **`decode` stops at 120 s of wall time** (`MAX_RUN`), so a 660 s
+    NAVTEX slot at the default 4× only plays 480 s, with no warning beyond
+    `secs` in the reply. Open: say "truncated: played X of Y s, raise
+    `speed`" in the verdict, or scale the ceiling with the file length.
+29. **Per-character decoders flood the store.** A 10-minute NAVTEX slot
+    is ~1 000 one-character records; the live window kept 512 and the
+    earlier message (CA16) was gone, so live looked worse than replay.
+    Open (also in the October notes): line / message records for navtex
+    (`ZCZC … NNNN` as one record), word mode for the rest.
+30. **No in-app WEFAX decoder** — proof needed a capture + an out-of-tree
+    Python prototype. Design agreed in principle (WefaxDemod block, row
+    frames to the UI, PNG writer, `fax` records, `fax_image` MCP tool).
+31. **`wbfm_stereo` doesn't report pilot lock**, so stereo can't be
+    proven — only its RDS. Open: StereoDecoder health (pilot level,
+    lock).
+

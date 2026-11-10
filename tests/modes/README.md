@@ -42,6 +42,7 @@ tests/modes/<slug>/
 | [cw](cw/README.md) | ✅ 40 m QSO on 7.050010 | ✅ 60 s, 6 kS/s (2.9 MB) | ✅ text = live (bar 2 spaces) | 2026-11-10 | Antenna C; fldigi child decode |
 | [dmr](dmr/) | ⏳ 441.85 idle (noise only) | — | — | 2026-11-10 | verdict now says "no verified DMR" on noise; retry when active |
 | [ft8-ft8](ft8-ft8/README.md) | ✅ 20 m, 14 decodes / 4 slots | ✅ 33 s, 12 kS/s (3.2 MB) | ✅ 8 / 3 slots, ⊂ live | 2026-11-10 | Antenna C gain 50 |
+| [navtex](navtex/README.md) | ✅ NMC 518 kHz, CA35 BNM list | ✅ 660 s (40 MB) | ✅ CA35 verbatim + CA16 | 2026-11-10 | Antenna B; decode at --speed 10 |
 | [nbfm](nbfm/README.md) | ✅ 444.900 (A) + 147.180 (B) speech | ✅ 150 s via `listen --capture` | ✅ same repeater ID transcribed | 2026-11-10 | |
 | [nwr](nwr/README.md) | ✅ voice: forecast transcript; EAS — (no alert) | ✅ 30 s, 25 kS/s (6 MB) | ✅ `decode --transcribe`: same forecast | 2026-11-10 | Antenna B; EAS on a Wednesday |
 | [packet](packet/README.md) | ✅ APRS 144.39, 3 frames / 90 s | ✅ 150 s, 25 kS/s (30 MB) | ✅ 3 = 3 identical | 2026-11-10 | Antenna B; capture ≥ 150 s |
