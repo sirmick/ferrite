@@ -111,3 +111,4 @@ blocks/native/sherpa/vendor/sherpa-onnx/build-wasm-simd-asr/
 tests/modes/**/*.cf32
 tests/modes/**/*.wav
 tests/modes/wefax/chart-*[0-9].png
+samples/images/
