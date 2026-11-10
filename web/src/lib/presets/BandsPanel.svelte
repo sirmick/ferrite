@@ -1,7 +1,7 @@
 <script lang="ts">
   import { bands, type BandEntry } from './bands';
   import { pipeline } from '$lib/pipeline.svelte';
-  import { presetSlugForMode } from './receivers';
+  import { presetOwnsTuning, presetSlugForMode } from './receivers';
   import { presetDocBySlug } from './catalog';
 
   // Receiver presets that actually shipped in this build. `+RX` is
@@ -86,7 +86,9 @@
       // new preset's hints), so the explicit tuneFreq() afterwards is
       // what lands us on the band entry's actual frequency + VFO.
       await setReceiver(e);
-      await tuneFreq(e);
+      // A mode preset (trunk following) brings its own window — tuning
+      // after it would pull the radio off its control channel.
+      if (!presetOwnsTuning(e.mode)) await tuneFreq(e);
       selectedKey = key;
     } finally {
       busy = false;
@@ -152,8 +154,10 @@
                   <button
                     type="button"
                     class="rounded border border-slate-700 px-1.5 leading-tight text-slate-300 hover:border-slate-500 hover:text-slate-100 disabled:cursor-wait disabled:opacity-50"
-                    disabled={!pipeline.source || busy}
-                    title="Tune the SDR to this frequency (demod chain unchanged)"
+                    disabled={!pipeline.source || busy || presetOwnsTuning(entry.mode)}
+                    title={presetOwnsTuning(entry.mode)
+                      ? 'This mode tunes itself — use +RX'
+                      : 'Tune the SDR to this frequency (demod chain unchanged)'}
                     onclick={() => void onTune(key, entry)}
                   >
                     Tune

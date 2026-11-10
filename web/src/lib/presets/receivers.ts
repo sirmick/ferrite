@@ -118,9 +118,42 @@ export function presetSlugForMode(mode: string | undefined): string | null {
       return 'nwr';
     case 'APRS':
       return 'packet';
+    // HF data modes → their fldigi decoder presets (default variant), so
+    // `+RX` lands on decoded text, not bare SSB audio.
+    case 'RTTY':
+      return 'rtty-45-170';
+    case 'PSK31':
+      return 'psk31-31';
+    case 'MT63':
+      return 'mt63-1000L';
+    case 'THROB':
+      return 'throb-4';
+    case 'DOMINOEX':
+      return 'dominoex-16';
+    case 'CONTESTIA':
+      return 'contestia-8-500';
+    case 'OLIVIA':
+      return 'olivia-8-500';
+    case 'RSID':
+      return 'rsid';
+    case 'WEFAX':
+      return 'wefax';
+    case 'PAGER':
+      return 'pager';
+    case 'DMR':
+      return 'dmr';
+    case 'TRUNK':
+      return 'trunk-p25';
     default:
       return null;
   }
+}
+
+/** Modes whose preset owns the radio's tuning (a mode preset that
+ *  adopts its own window, like trunk following): `+RX` loads it and does
+ *  not re-tune afterwards, and a bare Tune is meaningless. */
+export function presetOwnsTuning(mode: string | undefined): boolean {
+  return (mode ?? '').toUpperCase() === 'TRUNK';
 }
 
 /** Given the live preset and a chosen recipe, build the doc to PATCH.
