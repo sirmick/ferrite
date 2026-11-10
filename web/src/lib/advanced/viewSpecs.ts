@@ -81,6 +81,7 @@ export const VIEW_SPECS: ViewSpec[] = [
   },
   // Contact lists — the sortable list half of a map view, as a right-pane
   // companion (the map stays the main-pane content). Shown by default.
+  { id: 'ft8:list', pane: 'right', defaultRight: true, sink: 'ft8', label: 'Decodes' },
   { id: 'adsb:list', pane: 'right', defaultRight: true, sink: 'adsb', label: 'Aircraft' },
   { id: 'aprs:list', pane: 'right', defaultRight: true, sink: 'aprs', label: 'Stations' },
   { id: 'sensors:rtl_433', pane: 'right', defaultRight: true, sink: 'rtl_433', label: 'Sensors' },

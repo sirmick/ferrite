@@ -94,7 +94,17 @@ const stationsD = $derived.by<MapStation[]>(() => {
   return [...out.values()];
 });
 
+// Selected callsign, shared by the map (main pane) and the decode list
+// (side pane) so picking either highlights the other.
+let selectedCallS = $state<string | null>(null);
+
 export const ft8 = {
+  get selectedCall(): string | null {
+    return selectedCallS;
+  },
+  set selectedCall(call: string | null) {
+    selectedCallS = call;
+  },
   get decodes(): FtDecode[] {
     return decodesD;
   },
@@ -125,6 +135,7 @@ export const ft8 = {
   attach(_client?: unknown, _streamId?: unknown): void {},
   detach(): void {},
   reset(): void {
+    selectedCallS = null;
     void fetch('/api/state/ft8/reset', { method: 'POST' }).catch(() => {});
     void fetch('/api/state/wspr/reset', { method: 'POST' }).catch(() => {});
   },

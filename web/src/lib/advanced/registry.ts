@@ -31,6 +31,8 @@ import CallLogView from './CallLogView.svelte';
 import TrunkView from './TrunkView.svelte';
 import ImageView from './ImageView.svelte';
 import AdsbListView from './AdsbListView.svelte';
+import Ft8ListView from './Ft8ListView.svelte';
+import { ft8 } from '$lib/ft8/store.svelte';
 import AprsListView from './AprsListView.svelte';
 import SensorsView from './SensorsView.svelte';
 import { adsb } from '$lib/adsb/store.svelte';
@@ -88,6 +90,8 @@ function componentFor(id: string): Component<any> {
       return ImageView;
     case 'adsb:list':
       return AdsbListView;
+    case 'ft8:list':
+      return Ft8ListView;
     case 'aprs:list':
       return AprsListView;
     case 'sensors:rtl_433':
@@ -148,6 +152,7 @@ export function iconFor(id: string): Component<any> {
     case 'trunk':
       return IconBroadcast;
     case 'adsb:list':
+    case 'ft8:list':
       return IconListDetails;
     case 'aprs:list':
       return IconUsers;
@@ -165,6 +170,10 @@ export function badgeFor(id: string): number | null {
     case 'adsb':
     case 'adsb:list':
       return adsb.aircraft.length;
+    case 'ft8':
+      return ft8.stations.length;
+    case 'ft8:list':
+      return ft8.decodes.length;
     case 'aprs':
     case 'aprs:list':
       return aprs.stations.length;

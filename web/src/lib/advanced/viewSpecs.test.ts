@@ -31,6 +31,10 @@ describe('pane registry', () => {
     expect(ids(aprsP, 'left')).toEqual(['aprs']);
     expect(defaultRightView(aprsP)?.id).toBe('aprs:list');
 
+    const ft8P = ctx(['fft', 'ft8'], true);
+    expect(ids(ft8P, 'left')).toEqual(['ft8']);
+    expect(defaultRightView(ft8P)?.id).toBe('ft8:list');
+
     const rtl = ctx(['fft', 'rtl_433'], true);
     expect(ids(rtl, 'left')).toEqual(['journal:rtl_433']);
     expect(defaultRightView(rtl)?.id).toBe('sensors:rtl_433');
