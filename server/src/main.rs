@@ -59,6 +59,7 @@ mod source_policy;
 mod station;
 mod store_persist;
 mod sweep_api;
+mod trs;
 mod trunk_api;
 mod view_bridge;
 
@@ -435,6 +436,7 @@ async fn main() -> Result<()> {
     // plane's boot-time retained republish and the first `/api/state`
     // snapshot both include it. Live kinds (graph/status/…) are rebuilt
     // just below, never restored.
+    trs::init(&trs::default_dir(args.state_dir.as_deref()));
     if let Some(dir) = &args.state_dir {
         radio_memory::init(dir);
         sigwiki::set_cache_dir(dir.join("sigwiki"));

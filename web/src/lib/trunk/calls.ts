@@ -24,6 +24,14 @@ export interface TrunkRecord {
   voiced_s?: number;
   path?: string;
   text?: string;
+  /** Names from the operator's RadioReference export (server `trs`). */
+  tg_name?: string;
+  tg_desc?: string;
+  tg_tag?: string;
+  tg_group?: string;
+  /** Listed encrypted in the directory. */
+  tg_enc?: boolean;
+  site_name?: string;
   /** dsd-fme's own system report (`t: 'dsd'`, `event: 'system'`). */
   system?: { sysid?: string; rfss?: number; site_id?: number };
 }
@@ -38,6 +46,10 @@ export interface Seen {
 export interface Call {
   key: string;
   tg: number;
+  /** Alpha tag (`SJFD Dispatch`) and `agency · description`, when the
+   * directory knows the talkgroup. */
+  name?: string;
+  about?: string;
   src?: number;
   freqHz?: number;
   /** 1-based TDMA slot, for display. */
@@ -69,11 +81,13 @@ function base(d: TrunkRecord, atMs: number): Call {
   return {
     key: callKey(d),
     tg: d.tg ?? 0,
+    name: d.tg_name,
+    about: [d.tg_group, d.tg_desc, d.tg_tag].filter(Boolean).join(' · ') || undefined,
     src: d.src,
     freqHz: d.freq_hz,
     slot: d.slot === undefined ? undefined : d.slot + 1,
     kind: d.kind ?? 'group',
-    enc: d.enc,
+    enc: d.enc ?? (d.tg_enc ? true : undefined),
     emergency: d.emergency === true,
     startedMs: atMs,
   };

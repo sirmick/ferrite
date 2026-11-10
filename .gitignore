@@ -114,3 +114,8 @@ tests/modes/wefax/chart-*[0-9].png
 samples/images/
 tests/modes/wefax/hunt/
 tests/modes/wefax/hunt.log
+
+# RadioReference trunked-system exports (premium data, not ours to
+# redistribute) — server/src/trs.rs reads them from here when there is
+# no state dir (normally <state-dir>/trs).
+/trs/

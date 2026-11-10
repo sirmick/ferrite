@@ -77,4 +77,31 @@ describe('foldTrunk', () => {
     ]);
     expect(native.system?.wacn).toBe('BEE00');
   });
+
+  it('carries directory names, and a listed-encrypted talkgroup reads ENC before its grant says', () => {
+    const p = foldTrunk([
+      rec(1000, {
+        t: 'trunk',
+        event: 'call',
+        tg: 2451,
+        ch: '1',
+        tg_name: 'SJFD Dispatch',
+        tg_group: 'San Jose Fire',
+        tg_desc: 'Fire Dispatch',
+      }),
+      rec(1500, {
+        t: 'trunk',
+        event: 'call',
+        tg: 1551,
+        ch: '2',
+        tg_name: '7 SJPD 1',
+        tg_enc: true,
+      }),
+    ]);
+    const [fire, pd] = p.onAir;
+    expect(fire.name).toBe('SJFD Dispatch');
+    expect(fire.about).toBe('San Jose Fire · Fire Dispatch');
+    expect(fire.enc).toBeUndefined();
+    expect(pd.enc).toBe(true);
+  });
 });

@@ -295,7 +295,10 @@ fn summarize(
     let recent: Vec<Value> = ended.iter().rev().take(RECENT_CALLS).cloned().collect();
     let talkgroups: Vec<Value> = by_tg
         .iter()
-        .map(|(tg, (n, secs, enc))| json!({"tg": tg, "calls": n, "airtime_s": (secs * 10.0).round() / 10.0, "enc": enc}))
+        .map(|(tg, (n, secs, enc))| {
+            let name = u32::try_from(*tg).ok().and_then(crate::trs::talkgroup);
+            json!({"tg": tg, "name": name.map(|t| &t.alpha), "agency": name.map(|t| &t.group), "calls": n, "airtime_s": (secs * 10.0).round() / 10.0, "enc": enc})
+        })
         .collect();
     json!({
         "active": active,

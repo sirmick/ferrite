@@ -91,6 +91,9 @@ mod routes;
 #[path = "../src/radio_memory.rs"]
 #[allow(dead_code)]
 mod radio_memory;
+#[path = "../src/trs.rs"]
+#[allow(dead_code)]
+mod trs;
 
 fn record_preset(wav_path: &std::path::Path) -> FlowgraphDoc {
     // Mirrors flowgraphs/fm-audio-record.json but lets the caller pin
