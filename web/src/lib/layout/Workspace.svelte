@@ -2,7 +2,7 @@
   // Three-level layout. From outside in:
   //
   //   ┌────────────────────────────────────────────────────────────┐
-  //   │ Toolbar  (HealthDots, source label, Start, Source…, etc.)  │
+  //   │ Toolbar  (mode / pane bars, source label, Start, Source…) │
   //   ├──────────────────────────────────┬─────────────────────────┤
   //   │ Wide Spectrum                    │ Channel Spectrum        │
   //   ├──────────────────────────────────┤                         │
@@ -131,7 +131,7 @@
 
 <div class="flex h-full w-full min-h-0 flex-col">
   <!-- Hierarchy reads top → bottom:
-         1. AppToolbar       — status only (HealthDots, ws/fps, source
+         1. AppToolbar       — controls (mode / pane bars, source
                                 label, error chip).
          2. RfQuickBar       — operator-active controls (VFO nixie,
                                 SDR centre, rate, LiveControls,
@@ -254,7 +254,7 @@
     gap: 12px;
     /* Vertical padding bumped from 4 → 7 so the row's intrinsic height
        comfortably hosts the tallest control (Start button + dropdowns
-       sit ~24 px) and the smaller chips (HealthDots ~9 px) stay
+       sit ~24 px) and the smaller chips (the 9 px status dots) stay
        optically centred. Previous 4 px left the dots reading low — the
        flex `align-items: center` is correct geometrically, but with
        the row barely taller than the buttons, the small dots looked

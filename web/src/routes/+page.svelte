@@ -1,6 +1,7 @@
 <script lang="ts">
   import Workspace from '$lib/layout/Workspace.svelte';
   import LogPanel from '$lib/layout/LogPanel.svelte';
+  import { colour, healthNow, healthRows, verb, worstOf } from '$lib/layout/health.svelte';
   import FlowPanel from '$lib/layout/FlowPanel.svelte';
   import AiPanel from '$lib/layout/AiPanel.svelte';
   import Split from '$lib/layout/Split.svelte';
@@ -31,6 +32,7 @@
   // Each radio tool shows its own subset of sidebar tabs; a tab the
   // active tool doesn't have falls back to its first (Bands).
   let tabs = $derived(tools.def().sidebarTabs);
+  let worst = $derived(worstOf(healthRows(healthNow())));
   let leftTab = $derived<LeftTab>(
     viewState.leftTab && tabs.includes(viewState.leftTab) ? viewState.leftTab : tabs[0],
   );
@@ -192,6 +194,15 @@
                 onclick={() => (viewState.leftTab = t)}
               >
                 {TAB_LABEL[t]}
+                {#if t === 'logs' && leftTab !== 'logs' && logs.unreadErrors === 0 && (worst === 'stale' || worst === 'down')}
+                  <!-- Connection trouble, at a glance (details: LOGS → Connection). -->
+                  <span
+                    class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full"
+                    style:background-color={colour(worst)}
+                    title="connection {verb(worst)} — see LOGS"
+                    aria-label="connection {verb(worst)}"
+                  ></span>
+                {/if}
                 {#if t === 'logs' && logs.unreadErrors > 0 && leftTab !== 'logs'}
                   <span
                     class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500"

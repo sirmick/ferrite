@@ -1,14 +1,14 @@
 <script lang="ts">
   // Always-visible top bar. Carries the pipeline action cluster —
-  // Start/Stop, Source…, Flowgraph… — plus the status chips
-  // (HealthDots, ws/fps, source label, error chip). Renders
+  // Start/Stop, Source…, Flowgraph… — plus the source / preset label
+  // and the error chip (connection health lives in LOGS, stream stats in
+  // FLOW — the top row is for controls). Renders
   // unconditionally so the operator can always reach Start, even
   // before the pipeline has any axes to display in RfQuickBar.
   //
   // Convenience controls that depend on a running pipeline (VFO,
   // centre, rate, zoom) live one row down in RfQuickBar.
 
-  import HealthDots from './HealthDots.svelte';
   import SourceDialog from '$lib/controls/SourceDialog.svelte';
   import FlowgraphDialog from '$lib/controls/FlowgraphDialog.svelte';
   import { defaultsFor, toSourceConfig } from '$lib/controls/optionsModel';
@@ -122,53 +122,9 @@
     }
   }
 
-  let frameRate = $state(0);
-  let wsBwBps = $state(0);
   let showSource = $state(false);
   let showFlowgraph = $state(false);
   let startStopBusy = $state(false);
-
-  // Sample two counters per second:
-  //   - per-stream FFT frames (still useful — FPS shows the display
-  //     pipeline is alive even if other streams are noisy)
-  //   - total WS bytes-since-open via `client.bytesReceived` (covers
-  //     IQ, audio, control, every multiplexed stream summed)
-  // Diff against the previous sample for a 1 Hz rolling rate.
-  $effect(() => {
-    const c = pipeline.client;
-    const fftSid = pipeline.uiSinks.fft?.stream_id;
-    if (!c || fftSid === undefined) {
-      frameRate = 0;
-      wsBwBps = 0;
-      return;
-    }
-    let frames = 0;
-    let windowStart = performance.now();
-    let lastBytes = c.bytesReceived;
-    const unsub = c.subscribe(fftSid, () => {
-      frames += 1;
-    });
-    const timer = setInterval(() => {
-      const now = performance.now();
-      const dt = (now - windowStart) / 1000;
-      const bytesNow = c.bytesReceived;
-      frameRate = dt > 0 ? frames / dt : 0;
-      wsBwBps = dt > 0 ? Math.max(0, bytesNow - lastBytes) / dt : 0;
-      frames = 0;
-      lastBytes = bytesNow;
-      windowStart = now;
-    }, 1000);
-    return () => {
-      clearInterval(timer);
-      unsub();
-    };
-  });
-
-  function fmtBw(bps: number): string {
-    if (bps >= 1e6) return `${(bps / 1e6).toFixed(1)} MB/s`;
-    if (bps >= 1e3) return `${(bps / 1e3).toFixed(1)} kB/s`;
-    return `${Math.round(bps)} B/s`;
-  }
 
   // Show the device's actual label (e.g. "SDRplay RSPduo (224001D748)")
   // when the source caps are available, instead of a generic "soapy"
@@ -322,16 +278,6 @@
 <div
   class="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[color:var(--color-muted)]"
 >
-  <HealthDots />
-  <!-- ws status / fps chip lived here. The HealthDots already convey
-       "are we connected and moving samples?" via the source / node /
-       browser dots; the literal "ws: open" line was redundant noise on
-       the always-visible top row. Removed 2026-05-21. -->
-  {#if pipeline.wsStatus === 'open' && frameRate > 0}
-    <span class="hidden font-mono text-[11px] text-[color:var(--color-muted)] md:inline">
-      {frameRate.toFixed(1)} fps · {fmtBw(wsBwBps)}
-    </span>
-  {/if}
   {#if sourceLabel}
     <span class="font-mono text-[11px]">{sourceLabel}</span>
   {/if}

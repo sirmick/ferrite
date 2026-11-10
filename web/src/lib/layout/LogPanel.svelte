@@ -1,6 +1,7 @@
 <script lang="ts">
   import { logs, type LogLevel } from '$lib/logs/store.svelte';
   import { tick } from 'svelte';
+  import ConnectionStatus from './ConnectionStatus.svelte';
 
   let scroller: HTMLDivElement | undefined = $state();
   let stickToBottom = $state(true);
@@ -77,6 +78,7 @@
 <div
   class="flex h-full w-full flex-col border-r border-slate-800 bg-[color:var(--color-bg)] text-xs"
 >
+  <ConnectionStatus />
   <div class="flex items-center justify-between border-b border-slate-800 px-2 py-1">
     <span class="font-semibold text-[color:var(--color-muted)]">Logs</span>
     <div class="flex items-center gap-2">
