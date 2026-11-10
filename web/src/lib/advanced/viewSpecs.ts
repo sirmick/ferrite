@@ -48,8 +48,15 @@ export interface ViewSpec {
 
 /** A decode Journal for a text-producing append-log kind: the preset
  *  wires `ui:<kind>`, the view lists its records as text lines. */
-function journal(sink: string, label: string): ViewSpec {
-  return { id: `journal:${sink}`, pane: 'left', sink, label, props: { kind: sink, label } };
+function journal(sink: string, label: string, pane: Pane = 'left'): ViewSpec {
+  return {
+    id: `journal:${sink}`,
+    pane,
+    defaultRight: pane === 'right',
+    sink,
+    label,
+    props: { kind: sink, label },
+  };
 }
 
 export const VIEW_SPECS: ViewSpec[] = [
@@ -67,7 +74,10 @@ export const VIEW_SPECS: ViewSpec[] = [
   // pager / NWR / rtl_433 presets (which also have an AudioSink, for
   // listening) show their decodes rather than the voice Transcript.
   journal('pager', 'Pager'),
-  journal('eas', 'EAS'),
+  // EAS / SAME alerts ride a voice channel (NOAA Weather Radio): the
+  // alert log is a side-pane companion, leaving the main pane to the
+  // voice Transcript.
+  journal('eas', 'EAS', 'right'),
   journal('rtl_433', 'rtl_433'),
   // Digital-voice calls (DmrDecode / DsdHelper): one short line per
   // call — a right-pane companion to the Transcript, not the content.

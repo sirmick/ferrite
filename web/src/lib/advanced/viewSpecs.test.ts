@@ -31,6 +31,12 @@ describe('pane registry', () => {
     expect(ids(aprsP, 'left')).toEqual(['aprs']);
     expect(defaultRightView(aprsP)?.id).toBe('aprs:list');
 
+    // NOAA Weather Radio: voice in the main pane, the EAS log beside it.
+    const nwr = ctx(['fft', 'eas'], true);
+    expect(ids(nwr, 'left')).toEqual(['transcript']);
+    expect(ids(nwr, 'right')).toEqual(['journal:eas']);
+    expect(defaultRightView(nwr)?.id).toBe('journal:eas');
+
     const ft8P = ctx(['fft', 'ft8'], true);
     expect(ids(ft8P, 'left')).toEqual(['ft8']);
     expect(defaultRightView(ft8P)?.id).toBe('ft8:list');
