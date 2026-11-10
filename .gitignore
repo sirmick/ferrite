@@ -112,3 +112,5 @@ tests/modes/**/*.cf32
 tests/modes/**/capture.usb.wav
 tests/modes/wefax/chart-*[0-9].png
 samples/images/
+tests/modes/wefax/hunt/
+tests/modes/wefax/hunt.log
