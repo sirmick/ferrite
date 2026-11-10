@@ -343,9 +343,12 @@ pub fn apply_index(d: &mut Directory, text: &str) {
                     s.p25 = k.starts_with("Project 25");
                 }
             }
-            None => d
-                .missing
-                .push((id.to_string(), n.to_string(), k.to_string(), l.to_string())),
+            // Only what Ferrite could follow is worth asking for.
+            None if k.starts_with("Project 25") => {
+                d.missing
+                    .push((id.to_string(), n.to_string(), k.to_string(), l.to_string()))
+            }
+            None => {}
         }
     }
 }
