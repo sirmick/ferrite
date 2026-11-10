@@ -1,0 +1,19 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "rtl433-433",
+  "min_by_kind": {
+    "rtl_433": 4
+  },
+  "field_values": [
+    {
+      "kind": "rtl_433",
+      "field": "model",
+      "values": [
+        "Acurite-Tower",
+        "Cotech-367959",
+        "Fineoffset-WHx080",
+        "LaCrosse-TX141THBv2"
+      ]
+    }
+  ]
+}

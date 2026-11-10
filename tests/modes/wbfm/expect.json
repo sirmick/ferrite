@@ -1,0 +1,23 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "wbfm",
+  "min_by_kind": {
+    "rds": 2
+  },
+  "field_values": [
+    {
+      "kind": "rds",
+      "field": "pi",
+      "values": [
+        10539
+      ]
+    },
+    {
+      "kind": "rds",
+      "field": "rt",
+      "values": [
+        "Abre el Cielo - En Espiritu y En Verdad - RNV"
+      ]
+    }
+  ]
+}

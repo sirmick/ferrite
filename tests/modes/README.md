@@ -18,6 +18,33 @@ tests/modes/<slug>/
   proof.json     what `listen` (live) and `decode` (replay) returned
 ```
 
+## Fixtures — the proofs as regression tests
+
+Each proven mode keeps a trimmed copy of its capture as a committed
+fixture, replayed by `cargo test -p ferrited --bin ferrited
+mode_proof_fixtures_replay` (and in CI):
+
+```
+tests/modes/<slug>/
+  fixture.wav    16-bit stereo WAV IQ, trimmed, original level (Git LFS)
+  fixture.json   its sidecar (rate, centre, start_unix_ms, trimmed_from)
+  expect.json    preset + what the replay must decode
+```
+
+`expect.json` keys: `preset`, `speed` (default 50), `transcribe`,
+`freq_hz`, `needs` (`["sherpa"]` → skipped unless `FERRITE_TEST_SHERPA=1`),
+`min_by_kind`, `text_contains` (joined text per kind), `field_values`
+(each value must appear in some record), `field_min`.
+
+Make one: `python3 tests/modes/fixturize.py <slug>/capture.cf32
+<slug>/fixture.wav [start_s] [dur_s]`, replay it with `decode`, write
+`expect.json` from what live decoded. Keep the level (fixturize does) —
+decoders and audio chains are level-sensitive. Never make a fixture of
+private traffic (pager).
+
+Without `git lfs pull` the fixtures are pointer files and the test skips
+them.
+
 ## Procedure (all MCP; the CLI verb is the same op)
 
 1. **Live + capture in one call:** `listen` with the preset, `secs` as the

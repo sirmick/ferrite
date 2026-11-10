@@ -2262,7 +2262,7 @@ fn slug_names_doc(slug: &str, doc_name: &str) -> bool {
 ///    `patch` overlaid. Global slug uniqueness (validator D-V4) makes
 ///    the split unambiguous in practice; the first base file that both
 ///    exists and declares the suffix wins.
-fn resolve_preset_doc(dir: &std::path::Path, slug: &str) -> Result<FlowgraphDoc> {
+pub(crate) fn resolve_preset_doc(dir: &std::path::Path, slug: &str) -> Result<FlowgraphDoc> {
     let read = |stem: &str| -> Result<Option<FlowgraphDoc>> {
         let f = dir.join(format!("{stem}.json"));
         match std::fs::read(&f) {

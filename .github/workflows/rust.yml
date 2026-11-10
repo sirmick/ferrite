@@ -18,6 +18,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # tests/modes/*/fixture.wav — the per-mode off-air fixtures
+          # `mode_proof_fixtures_replay` replays (~117 MB, Git LFS).
+          lfs: true
 
       - name: Install system deps
         # libsoapysdr-dev: ferrited + the `soapysdr` feature on

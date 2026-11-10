@@ -1,0 +1,18 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "packet",
+  "min_by_kind": {
+    "aprs": 3
+  },
+  "field_values": [
+    {
+      "kind": "aprs",
+      "field": "call",
+      "values": [
+        "K6RPT",
+        "NW6UP",
+        "WB6JHI-1"
+      ]
+    }
+  ]
+}

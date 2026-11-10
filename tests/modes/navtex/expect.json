@@ -1,0 +1,14 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "navtex",
+  "min_by_kind": {
+    "fldigi": 500
+  },
+  "text_contains": {
+    "fldigi": [
+      "ZCZC CA35",
+      "QUILLAYUTE RIVER BAR",
+      "CANCEL AT TIME//121933Z NOV 26//"
+    ]
+  }
+}

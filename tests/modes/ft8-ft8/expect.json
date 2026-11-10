@@ -1,0 +1,17 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "ft8-ft8",
+  "min_by_kind": {
+    "ft8": 6
+  },
+  "field_values": [
+    {
+      "kind": "ft8",
+      "field": "msg",
+      "values": [
+        "CQ KR0P EN10",
+        "WR3G KJ7WLL CN85"
+      ]
+    }
+  ]
+}
