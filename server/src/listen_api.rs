@@ -284,6 +284,17 @@ pub(crate) fn decoder_verdict(id: &str, h: &Value, secs: f64) -> Option<String> 
                 format!("{id}: {chars} characters{level} — read the text: noise and off-tune signals decode as random letters too. Headless AFC can't search, so the signal must sit on {tone} (`listen --carrier <RF centre>`)")
             }
         }
+        "WefaxDemod" => {
+            let state = h["state"].as_str().unwrap_or("?");
+            let (charts, lines) = (u(h, "decodes"), u(h, "lines"));
+            match state {
+                "image" => format!("{id}: painting a chart — {lines} lines so far{level}"),
+                "phasing" => format!("{id}: chart started, locking phase{level}"),
+                "start-tone" => format!("{id}: start tone heard — a chart is beginning{level}"),
+                _ if charts > 0 => format!("{id}: {charts} chart(s) finished{level}"),
+                _ => format!("{id}: no fax start tone in {secs:.0} s — between charts (check the schedule), or not tuned to the assigned − 1.9 kHz dial{level}"),
+            }
+        }
         "EasDemod" => {
             let dec = u(h, "decodes");
             if dec > 0 {

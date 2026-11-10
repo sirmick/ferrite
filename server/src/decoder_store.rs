@@ -115,6 +115,14 @@ fn policy_for(kind: &str) -> Policy {
         k if k.starts_with("params/") => Policy::Replace,
         // Capture / survey / scan jobs — keyed by id, never expire (the
         // registry caps its own list), no track.
+        // Decoded pictures (WEFAX charts, …) — one record per picture,
+        // its start / progress / end folded together; kept for the session.
+        "image" => Policy::Upsert {
+            key_field: "id",
+            ttl_ms: 0,
+            track: false,
+            merge: true,
+        },
         "jobs" => Policy::Upsert {
             key_field: "job_id",
             ttl_ms: 0,

@@ -90,6 +90,9 @@ ferrite-fldigi        = { path = "native/fldigi",      version     = "0.10.0", o
 ferrite-mbelib        = { path = "native/mbelib",      version     = "0.10.0", optional = true }
 ferrite-rtl-433       = { path = "native/rtl_433",     version     = "0.10.0", optional = true }
 inventory             = "0.3"
+# Greyscale PNG writer for image decoders (WefaxDemod). Pure Rust,
+# wasm32-clean (the browser side never writes files, but it compiles).
+png                   = "0.17"
 # Pure-Rust port of Xiph RNNoise. No C deps, wasm32-clean, ~50 kB with
 # embedded GRU weights. Used by audio_nr::neural. DeepFilterNet3 via
 # tract-onnx is the V2 upgrade path once wasm-perf is measured.

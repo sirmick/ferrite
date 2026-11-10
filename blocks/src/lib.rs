@@ -100,6 +100,7 @@ pub(crate) mod test_support;
 pub mod transcribe_wasm;
 pub mod voice_transcribe;
 pub mod wav;
+pub mod wefax;
 pub mod ws_bridge;
 #[cfg(feature = "wspr")]
 pub mod wspr;
@@ -180,6 +181,7 @@ pub use sweep_source::{SweepSource, SweepSourceParams};
 pub use tee_iq_f32::TeeIqF32;
 pub use tee_real_f32::TeeRealF32;
 pub use voice_transcribe::{VoiceTranscribe, VoiceTranscribeParams};
+pub use wefax::{WefaxDemod, WefaxDemodParams};
 pub use ws_bridge::{
     BridgeSink, WsBridgeFftU8Params, WsBridgeParams, WsBridgeRx, WsBridgeRxF32, WsBridgeRxParams,
     WsBridgeTx, WsBridgeTxF32, WsBridgeTxFftU8,

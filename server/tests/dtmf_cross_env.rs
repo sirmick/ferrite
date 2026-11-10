@@ -80,6 +80,10 @@ mod error;
 #[allow(dead_code)]
 mod app_state;
 
+#[path = "../src/images.rs"]
+#[allow(dead_code)]
+mod images;
+
 #[path = "../src/device.rs"]
 #[allow(dead_code)]
 mod device;

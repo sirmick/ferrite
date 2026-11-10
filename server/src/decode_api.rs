@@ -527,8 +527,9 @@ pub async fn post_decode(
     } else {
         DRAIN_AFTER_EOF
     };
-    let doc = offline_doc(&preset, &rec, freq_hz, req.transcribe)
+    let mut doc = offline_doc(&preset, &rec, freq_hz, req.transcribe)
         .map_err(|e| AppError::bad_request("DECODE_REJECTED", e))?;
+    crate::images::set_image_dirs(&mut doc, &state);
     let speed = req.speed.unwrap_or(DEFAULT_SPEED).clamp(1.0, 50.0);
     let rate = rec.rate_hz;
     let OfflineRun {

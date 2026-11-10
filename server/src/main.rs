@@ -46,6 +46,7 @@ mod emitters;
 mod error;
 mod event_plane;
 mod frame_bus;
+mod images;
 mod inspect_api;
 mod listen_api;
 mod log_stream;
@@ -570,6 +571,7 @@ async fn main() -> Result<()> {
                 .delete(trunk_api::delete_trunk),
         )
         .route("/api/trunk/audio/:file", get(trunk_api::get_call_audio))
+        .route("/api/images/:mode/:file", get(images::get_image))
         .route("/api/decode", post(decode_api::post_decode))
         .route("/api/emitters", get(emitters::get_emitters))
         .route(
