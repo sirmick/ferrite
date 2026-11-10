@@ -1,0 +1,359 @@
+{
+ "carrier": null,
+ "decode_kinds": [
+  "pager"
+ ],
+ "decodes": {
+  "by_kind": {
+   "pager": 82
+  },
+  "count": 82,
+  "recent": [
+   {
+    "at_ms": 1794269575326,
+    "data": {
+     "baud": 3200,
+     "capcode": 7679989,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 115 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136190
+   },
+   {
+    "at_ms": 1794269575326,
+    "data": {
+     "baud": 3200,
+     "capcode": 7625770,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 115 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136191
+   },
+   {
+    "at_ms": 1794269575326,
+    "data": {
+     "baud": 3200,
+     "capcode": 7742942,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 115 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136192
+   },
+   {
+    "at_ms": 1794269575326,
+    "data": {
+     "baud": 3200,
+     "capcode": 7985271,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 115 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136193
+   },
+   {
+    "at_ms": 1794269575326,
+    "data": {
+     "baud": 3200,
+     "capcode": 7982751,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 115 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136194
+   },
+   {
+    "at_ms": 1794269582737,
+    "data": {
+     "baud": 3200,
+     "capcode": 7230444,
+     "format": "alpha",
+     "frag": "C",
+     "message": "<redacted 105 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136295
+   },
+   {
+    "at_ms": 1794269582737,
+    "data": {
+     "baud": 3200,
+     "capcode": 7766965,
+     "format": "alpha",
+     "frag": "C",
+     "message": "<redacted 117 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136296
+   },
+   {
+    "at_ms": 1794269582737,
+    "data": {
+     "baud": 3200,
+     "capcode": 7159486,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 152 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136297
+   },
+   {
+    "at_ms": 1794269582737,
+    "data": {
+     "baud": 3200,
+     "capcode": 7643539,
+     "format": "alpha",
+     "frag": "C",
+     "message": "<redacted 105 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136298
+   },
+   {
+    "at_ms": 1794269582737,
+    "data": {
+     "baud": 3200,
+     "capcode": 7987745,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 41 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136299
+   },
+   {
+    "at_ms": 1794269582737,
+    "data": {
+     "baud": 3200,
+     "capcode": 7629660,
+     "format": "alpha",
+     "frag": "F",
+     "message": "<redacted 77 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136300
+   },
+   {
+    "at_ms": 1794269582737,
+    "data": {
+     "baud": 3200,
+     "capcode": 7257674,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 152 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136301
+   },
+   {
+    "at_ms": 1794269584620,
+    "data": {
+     "baud": 3200,
+     "capcode": 7766965,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 152 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136327
+   },
+   {
+    "at_ms": 1794269584620,
+    "data": {
+     "baud": 3200,
+     "capcode": 7629660,
+     "format": "alpha",
+     "frag": "C",
+     "message": "<redacted 75 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136328
+   },
+   {
+    "at_ms": 1794269584620,
+    "data": {
+     "baud": 3200,
+     "capcode": 8300967,
+     "format": "binary",
+     "message": "<redacted 620 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136329
+   },
+   {
+    "at_ms": 1794269584620,
+    "data": {
+     "baud": 3200,
+     "capcode": 7230444,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 152 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136330
+   },
+   {
+    "at_ms": 1794269586084,
+    "data": {
+     "baud": 3200,
+     "capcode": 7766965,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 152 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136349
+   },
+   {
+    "at_ms": 1794269586085,
+    "data": {
+     "baud": 3200,
+     "capcode": 7510385,
+     "format": "numeric",
+     "message": "<redacted 8 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136350
+   },
+   {
+    "at_ms": 1794269586085,
+    "data": {
+     "baud": 3200,
+     "capcode": 7758972,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 30 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136351
+   },
+   {
+    "at_ms": 1794269586085,
+    "data": {
+     "baud": 3200,
+     "capcode": 7230444,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 152 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted>"
+    },
+    "kind": "pager",
+    "seq": 11136352
+   }
+  ]
+ },
+ "freq_hz": 929614000.0,
+ "front_end": {
+  "applied": {
+   "agc": false,
+   "antenna": "Antenna A",
+   "gain_db": 40.0
+  },
+  "band": "UHF"
+ },
+ "health": {
+  "pager": {
+   "decodes": 82,
+   "flex": 82,
+   "input_dbfs": -1.5,
+   "pocsag": 0,
+   "samples": 1346736,
+   "type": "PagerDemod"
+  }
+ },
+ "loaded": true,
+ "notes": [],
+ "preset": "pager",
+ "readback": {
+  "agc": false,
+  "antenna": "Antenna A",
+  "bandwidth_hz": 1536000.0,
+  "center_freq_hz": 929596500.0,
+  "dial_db": 40.0,
+  "gain_db": 40.0,
+  "gain_elements": {
+   "IFGR": 46.0,
+   "RFGR": 0.0
+  },
+  "lna": {
+   "atten_db": 0.0,
+   "band_hz": [
+    420000000.0,
+    1000000000.0
+   ],
+   "hardware": "RSPdx",
+   "state": 0,
+   "states": 21
+  },
+  "sample_rate_hz": 2400000.0
+ },
+ "secs": 60.0,
+ "verdict": "82 decode(s) in 60 s: pager 82\npager: 82 pages (POCSAG 0, FLEX 82) (input -1.5 dBFS)"
+}

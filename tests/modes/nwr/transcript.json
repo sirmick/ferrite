@@ -1,0 +1,127 @@
+[
+ {
+  "seq": 11138624,
+  "epoch": 652,
+  "at_ms": 1794269743322,
+  "data": {
+   "atMs": 1794269743304,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 1,
+   "noSpeechProb": 0.0,
+   "rawText": "ER SEVENTY SAID THE COAST TO THE UPPER SEVENTH ELEP THE EARTH WINDS UP TO FIVE MILES PER HOUR FOR WEDNESDAY NIGHT BLOWLY CLEAR UNTIL MIDNIGHT THEN BECOMING PARTLY CLOUDY FLOWS FROM THE FORTIES TO UPPER FIFTIETH AND ON THURSDAY PARTLY CLOUDY EYES FROM WAS SIXTEENTHS TO MID SEVENTY SO THE THURSD",
+   "speakerTurn": false,
+   "t0": 0.0,
+   "t1": 20.26,
+   "text": "er seventy said the coast to the upper seventh elep the earth winds up to 5 miles per hour for wednesday night blowly clear until midnight then becoming partly cloudy flows from the forties to upper fiftieth and on thursday partly cloudy eyes from was sixteenths to mid seventy so the thursd",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 17500.0,
+   "listen_hz": 162550000.0,
+   "lo_hz": 162532500.0,
+   "preset": "nwr"
+  }
+ },
+ {
+  "seq": 11138931,
+  "epoch": 652,
+  "at_ms": 1794269763481,
+  "data": {
+   "atMs": 1794269763430,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 2,
+   "noSpeechProb": 0.0,
+   "rawText": "AY NIGHT PARTLY CLOUDY A SLIGHT CHANCE OF RAIN GLOWS FROM THE FIFTIES TO LOWER SIXTIES FOR FINALLY A PARTLY CLOUDY FREEZY THE CHANCE OF RAIN EYES FROM SIXTEENTHS TO LOWER SEVENTIES AND ON FRIDAY NIGHT FREEZY BRAIN LIKELY BLOWS FROM THE FORTIES TO UPPER FIFTY SA",
+   "speakerTurn": false,
+   "t0": 20.26,
+   "t1": 40.41,
+   "text": "ay night partly cloudy a slight chance of rain glows from the fifties to lower sixties for finally a partly cloudy freezy the chance of rain eyes from sixteenths to lower seventies and on friday night freezy brain likely blows from the forties to upper fifty sa",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 17500.0,
+   "listen_hz": 162550000.0,
+   "lo_hz": 162532500.0,
+   "preset": "nwr"
+  }
+ },
+ {
+  "seq": 11139246,
+  "epoch": 652,
+  "at_ms": 1794269783641,
+  "data": {
+   "atMs": 1794269783610,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 3,
+   "noSpeechProb": 0.0,
+   "rawText": "TURDAY AND SATURDAY NIGHT GHOSTLY CLOUDY FREEZY A CHANCE OF RAIN PIES IN THE SIXTIES LOWS FROM FORTIES TO UPPER FIFTIES FOR THE SUNDAY GREEN LIKELY PIES FROM FIFTIEST AMID SIXTIES HIGH TAPERTURES TO DAY AND LOWS TO NIGHT FOR THESE SELECTED CITIES SAN FRANCISCO SEVENTY ONE AND FI",
+   "speakerTurn": false,
+   "t0": 40.41,
+   "t1": 60.57,
+   "text": "turday and saturday night ghostly cloudy freezy a chance of rain pies in the sixties lows from forties to upper fifties for the sunday green likely pies from fiftiest amid sixties high tapertures to day and lows to night for these selected cities san francisco seventy 1 and fi",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 17500.0,
+   "listen_hz": 162550000.0,
+   "lo_hz": 162532500.0,
+   "preset": "nwr"
+  }
+ },
+ {
+  "seq": 11139564,
+  "epoch": 652,
+  "at_ms": 1794269803801,
+  "data": {
+   "atMs": 1794269803790,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 4,
+   "noSpeechProb": 0.0,
+   "rawText": "FTY FIVE SAN FRANCISCO INTERPORT SEVENTY ONE AND FIFTY SIX REDWOOD CITY SEVENTY FIVE AND FIFTY FOUR OLAND SEVENTY ONE AND FIFTY FOUR MOT SEVENTY TWO AND THIRTY TWO CONQUERED SEVENTY FOUR AND THIRTY TWO LIVERMORE SEVENTY SIX AND FIFTY CENTRALFEL SEVENTY FIVE AND FIFTY THREE",
+   "speakerTurn": false,
+   "t0": 60.57,
+   "t1": 80.74,
+   "text": "fty 5 san francisco interport seventy 1 and fifty 6 redwood city seventy 5 and fifty 4 oland seventy 1 and fifty 4 mot seventy 2 and thirty 2 conquered seventy 4 and thirty 2 livermore seventy 6 and fifty centralfel seventy 5 and fifty 3",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 17500.0,
+   "listen_hz": 162550000.0,
+   "lo_hz": 162532500.0,
+   "preset": "nwr"
+  }
+ },
+ {
+  "seq": 11139704,
+  "epoch": 652,
+  "at_ms": 1794269812457,
+  "data": {
+   "atMs": 1794269812406,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 5,
+   "noSpeechProb": 0.0,
+   "rawText": "SANTA ROSA SEVENTY SIX AND FORTY FIVE NAPA SEVENTY THREE AND FORTY NINE FAIRFIELD SEVENTY FOUR AND FIFTY TWO",
+   "speakerTurn": false,
+   "t0": 80.74,
+   "t1": 89.38,
+   "text": "santa rosa seventy 6 and forty 5 napa 73 and forty 9 fairfield seventy 4 and fifty 2",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 17500.0,
+   "listen_hz": 162550000.0,
+   "lo_hz": 162532500.0,
+   "preset": "nwr"
+  }
+ }
+]

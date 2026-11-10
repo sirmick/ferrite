@@ -107,3 +107,5 @@ blocks/native/sherpa/vendor/sherpa-onnx/build-wasm-simd-asr/
 
 # Trunk-following per-call recordings (P25Trunk record_dir)
 /samples/calls/
+# Per-mode proof IQ: kept out of git until the storage decision (LFS / assets repo)
+tests/modes/**/*.cf32

@@ -1,0 +1,32 @@
+{
+  "bytes_written": 2880840,
+  "capture_source": {
+    "params": {
+      "agc": false,
+      "antenna": "Antenna B",
+      "args": "driver=sdrplay,serial=224001D748",
+      "bandwidth_hz": 1536000.0,
+      "center_freq_hz": 810000.0,
+      "gain_db": 40.0,
+      "record_max_seconds": 3.0,
+      "record_path": "",
+      "sample_rate_hz": 2400000.0,
+      "settings": {
+        "dabnotch_ctrl": "true",
+        "rfnotch_ctrl": "false"
+      }
+    },
+    "type": "SoapySource"
+  },
+  "center_freq_hz": 810000.0,
+  "decim_factor": 200,
+  "format": "cf32",
+  "freq_shift_hz": 0.0,
+  "input_rate_hz": 2400000.0,
+  "sample_rate_hz": 12000.0,
+  "samples_written": 360105,
+  "source": {
+    "origin": "ferrite-record"
+  },
+  "start_unix_ms": 1794270295032
+}
