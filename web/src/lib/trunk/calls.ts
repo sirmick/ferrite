@@ -24,6 +24,8 @@ export interface TrunkRecord {
   voiced_s?: number;
   path?: string;
   text?: string;
+  /** dsd-fme's own system report (`t: 'dsd'`, `event: 'system'`). */
+  system?: { sysid?: string; rfss?: number; site_id?: number };
 }
 
 /** A store record (`data` is the block's JSON, untyped on the wire). */
@@ -80,11 +82,27 @@ function base(d: TrunkRecord, atMs: number): Call {
 /** `recentMax` most recent ended calls, newest first. */
 export function foldTrunk(records: ReadonlyArray<Seen>, recentMax = 50): TrunkPicture {
   let system: TrunkRecord | undefined;
+  // dsd-fme (the voice helper) also reports the system it hears — a
+  // fallback until the native control-channel decoder's own `system`
+  // record is in view.
+  let dsdSystem: TrunkRecord | undefined;
   const live = new Map<string, Call>();
   const ended: Call[] = [];
   const encTalkgroups = new Set<number>();
   for (const r of records) {
     const d = (r.data ?? {}) as TrunkRecord;
+    if (d.t === 'dsd' && d.event === 'system') {
+      const s = d.system;
+      dsdSystem = {
+        t: 'trunk',
+        event: 'system',
+        sysid: s?.sysid,
+        rfss: s?.rfss,
+        site: s?.site_id,
+        text: d.text,
+      };
+      continue;
+    }
     if (d.t !== 'trunk') continue;
     if (d.enc === true && d.tg !== undefined) encTalkgroups.add(d.tg);
     switch (d.event) {
@@ -115,7 +133,7 @@ export function foldTrunk(records: ReadonlyArray<Seen>, recentMax = 50): TrunkPi
   const mark = (c: Call): Call =>
     c.enc === undefined && encTalkgroups.has(c.tg) ? { ...c, enc: true } : c;
   return {
-    system,
+    system: system ?? dsdSystem,
     onAir: [...live.values()].map(mark).sort((a, b) => a.startedMs - b.startedMs),
     recent: ended.slice(-recentMax).reverse().map(mark),
     encTalkgroups,

@@ -52,4 +52,29 @@ describe('foldTrunk', () => {
     expect(mhz(770_831_250)).toBe('770.83125');
     expect(mhz(undefined)).toBe('?');
   });
+
+  it("falls back to dsd-fme's system report when the native one isn't in view", () => {
+    const p = foldTrunk([
+      rec(1, {
+        t: 'dsd',
+        event: 'system',
+        system: { sysid: '5E4', rfss: 1, site_id: 2 },
+        text: 'RFSS[001] SITE [002] SYSID [5E4]',
+      }),
+    ]);
+    expect(p.system).toMatchObject({ sysid: '5E4', rfss: 1, site: 2 });
+    const native = foldTrunk([
+      rec(1, { t: 'dsd', event: 'system', system: { sysid: '5E4', rfss: 1, site_id: 2 } }),
+      rec(2, {
+        t: 'trunk',
+        event: 'system',
+        wacn: 'BEE00',
+        sysid: '5E4',
+        nac: '5E2',
+        rfss: 1,
+        site: 2,
+      }),
+    ]);
+    expect(native.system?.wacn).toBe('BEE00');
+  });
 });
