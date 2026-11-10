@@ -28,6 +28,12 @@
   import IconTopology from '@tabler/icons-svelte-runes/icons/topology-star-3';
   import IconRadio from '@tabler/icons-svelte-runes/icons/radio';
   import IconChartArea from '@tabler/icons-svelte-runes/icons/chart-area-line';
+  import IconWaveSine from '@tabler/icons-svelte-runes/icons/wave-sine';
+  import IconZoomIn from '@tabler/icons-svelte-runes/icons/zoom-in';
+  import IconAntennaBars from '@tabler/icons-svelte-runes/icons/antenna-bars-5';
+  import IconPaneOff from '@tabler/icons-svelte-runes/icons/layout-sidebar-right-collapse';
+  import PaneBar, { type PaneBarItem } from './PaneBar.svelte';
+  import { iconFor, badgeFor } from '$lib/advanced/registry';
 
   const TOOL_ICON: Record<ToolId, typeof IconRadio> = {
     receiver: IconRadio,
@@ -71,6 +77,50 @@
     return 'off';
   });
   let rightAvailable = $derived(hasNarrow || hasSignals || rightViews.length > 0);
+
+  // The three bars (MODE / MAIN / SIDE): every option the active preset
+  // offers, as an icon — the toolbar itself says what there is to see.
+  let modeItems: PaneBarItem[] = $derived(
+    TOOLS.filter((t) => t.kind === 'radio').map((t) => ({
+      id: t.id,
+      label: t.label,
+      icon: TOOL_ICON[t.id],
+      title: t.hint,
+    })),
+  );
+  let mainItems: PaneBarItem[] = $derived([
+    { id: 'wide', label: 'Waterfall', icon: IconWaveSine, title: 'FFT / waterfall' },
+    ...leftViews.map((v) => ({
+      id: v.id,
+      label: v.label,
+      icon: iconFor(v.id),
+      badge: badgeFor(v.id),
+    })),
+  ]);
+  let sideItems: PaneBarItem[] = $derived([
+    { id: 'off', label: 'Off', icon: IconPaneOff, title: 'No side column' },
+    ...(hasNarrow
+      ? [{ id: 'channel', label: 'Channel', icon: IconZoomIn, title: 'Channel FFT / waterfall' }]
+      : []),
+    ...(hasSignals
+      ? [{ id: 'signals', label: 'Signals', icon: IconAntennaBars, title: 'Strongest signals' }]
+      : []),
+    ...rightViews.map((v) => ({
+      id: v.id,
+      label: v.label,
+      icon: iconFor(v.id),
+      badge: badgeFor(v.id),
+    })),
+  ]);
+  function pickMain(v: string): void {
+    void applyControl('client.workspace.mainPane', v);
+    // Picking Transcript turns transcription on (it isn't paid for until
+    // someone looks): the server re-composes with the transcriber(s) and
+    // the view fills as speech arrives.
+    if (v === 'transcript' && !pipeline.profile.transcribe) {
+      void pipeline.setProfile({ ...pipeline.profile, transcribe: true });
+    }
+  }
 
   let frameRate = $state(0);
   let wsBwBps = $state(0);
@@ -297,95 +347,30 @@
        actions (mutate global state), the status chips on the left stay
        at the natural reading position. -->
   <div class="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1">
-    <!-- Two adjacent column selectors.
-         · Main  — the wide column: FFT/Waterfall or one of the preset's
-           left-pane views (Transcript, FT8, ADS-B, APRS, a decoder
-           Journal — registry `pane: 'left'`). Resets to `wide` on load.
-         · Right — the narrow column: Off / channel FFT-Waterfall /
-           Strongest Signals / the preset's right-pane views (the
-           digital-voice call log), defaulting per preset.
-         Per-dropdown words hide on narrow screens (the shapes are
-         self-evident). -->
-    <!-- Radio-tool switch: which tool owns the SDR. Server-derived (the
-         loaded preset), so every tab and the AI see the same mode. -->
-    <div
-      class="flex overflow-hidden rounded border border-slate-600"
-      role="group"
-      aria-label="Tool"
-    >
-      {#each TOOLS.filter((t) => t.kind === 'radio') as t (t.id)}
-        {@const Icon = TOOL_ICON[t.id]}
-        <button
-          type="button"
-          class="flex items-center gap-1 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700 disabled:opacity-50"
-          class:tool-on={tools.active === t.id}
-          title={t.hint}
-          aria-label={t.label}
-          aria-pressed={tools.active === t.id}
-          disabled={tools.switching}
-          onclick={() => void tools.enter(t.id)}
-        >
-          <Icon size={15} stroke={1.75} />
-          <span class="hidden xl:inline">{t.label}</span>
-        </button>
-      {/each}
-    </div>
+    <!-- MODE (which tool owns the SDR — server-derived, so every tab and
+         the AI agree), MAIN (the wide column: waterfall or a decoder view
+         that is the content) and SIDE (the narrow column: channel, strongest
+         signals, a contact list / call log). Icon bars, one button per
+         option the preset offers, so what's available is visible. -->
+    <PaneBar
+      caption="Mode"
+      items={modeItems}
+      selected={tools.active}
+      disabled={tools.switching}
+      onpick={(id) => void tools.enter(id as ToolId)}
+    />
     {#if !spectrumMode}
-      <div class="flex items-center gap-2 text-[11px] text-[color:var(--color-muted)]">
-        <label class="flex items-center gap-1">
-          <span class="hidden lg:inline">Main</span>
-          <select
-            class="cursor-pointer rounded border border-slate-500 bg-slate-800/60 px-1 py-0.5 text-[11px] text-slate-200 hover:border-sky-400 hover:text-slate-50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={leftViews.length === 0}
-            value={leftSel}
-            onchange={(e) => {
-              const v = (e.target as HTMLSelectElement).value;
-              void applyControl('client.workspace.mainPane', v);
-              // Picking Transcript turns transcription on (it isn't paid
-              // for until someone looks): the server re-composes with the
-              // transcriber(s) and the view fills as speech arrives.
-              if (v === 'transcript' && !pipeline.profile.transcribe) {
-                void pipeline.setProfile({ ...pipeline.profile, transcribe: true });
-              }
-            }}
-            title={leftViews.length
-              ? `Main column: FFT/Waterfall or ${leftViews.map((v) => v.label).join(' / ')}.`
-              : 'Active preset has no main-column view'}
-          >
-            <option value="wide">FFT / Waterfall</option>
-            {#each leftViews as v (v.id)}
-              <option value={v.id}>{v.label}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="flex items-center gap-1" class:opacity-40={!rightAvailable}>
-          <span class="hidden lg:inline">Right</span>
-          <select
-            class="cursor-pointer rounded border border-slate-500 bg-slate-800/60 px-1 py-0.5 text-[11px] text-slate-200 hover:border-sky-400 hover:text-slate-50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={!rightAvailable}
-            value={rightSel}
-            onchange={(e) =>
-              void applyControl(
-                'client.workspace.rightPane',
-                (e.target as HTMLSelectElement).value,
-              )}
-            title={rightAvailable
-              ? 'Right column: channel FFT/Waterfall, strongest signals, a companion log, or off'
-              : 'Active preset has no right-column view'}
-          >
-            <option value="off">Off</option>
-            {#if hasNarrow}
-              <option value="channel">FFT / Waterfall</option>
-            {/if}
-            {#if hasSignals}
-              <option value="signals">Strongest Signals</option>
-            {/if}
-            {#each rightViews as v (v.id)}
-              <option value={v.id}>{v.label}</option>
-            {/each}
-          </select>
-        </label>
-      </div>
+      {#if leftViews.length > 0}
+        <PaneBar caption="Main" items={mainItems} selected={leftSel} onpick={pickMain} />
+      {/if}
+      {#if rightAvailable}
+        <PaneBar
+          caption="Side"
+          items={sideItems}
+          selected={rightSel}
+          onpick={(id) => void applyControl('client.workspace.rightPane', id)}
+        />
+      {/if}
     {/if}
     <button
       type="button"
@@ -449,10 +434,6 @@
 <FlowgraphDialog bind:open={showFlowgraph} onClose={() => (showFlowgraph = false)} />
 
 <style>
-  .tool-on {
-    background: rgba(125, 211, 252, 0.15);
-    color: #f1f5f9;
-  }
   /* Lifted verbatim from the old +page.svelte top header so the
      start/stop button keeps its existing colour cue. */
   .running {

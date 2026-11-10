@@ -21,6 +21,23 @@ const ctx = (sinks: string[], hasAudioSink: boolean): AdvancedCtx => ({
 const ids = (c: AdvancedCtx, pane: 'left' | 'right') => paneViews(c, pane).map((v) => v.id);
 
 describe('pane registry', () => {
+  it('map views keep the map in the main pane; the contact list is the default side view', () => {
+    const adsbP = ctx(['fft', 'adsb'], false);
+    expect(ids(adsbP, 'left')).toEqual(['adsb']);
+    expect(ids(adsbP, 'right')).toEqual(['adsb:list']);
+    expect(defaultRightView(adsbP)?.id).toBe('adsb:list');
+
+    const aprsP = ctx(['fft', 'aprs'], true);
+    expect(ids(aprsP, 'left')).toEqual(['aprs']);
+    expect(defaultRightView(aprsP)?.id).toBe('aprs:list');
+
+    const rtl = ctx(['fft', 'rtl_433'], true);
+    expect(ids(rtl, 'left')).toEqual(['journal:rtl_433']);
+    expect(defaultRightView(rtl)?.id).toBe('sensors:rtl_433');
+    // A list never resolves in the main pane.
+    expect(resolvePaneView(adsbP, 'left', 'adsb:list')).toBeNull();
+  });
+
   it('DMR: transcript on the left, call log on the right (default)', () => {
     const dmr = ctx(['fft', 'dsd'], true);
     expect(ids(dmr, 'left')).toEqual(['transcript']);

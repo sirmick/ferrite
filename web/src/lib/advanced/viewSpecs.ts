@@ -79,6 +79,11 @@ export const VIEW_SPECS: ViewSpec[] = [
     label: 'Calls',
     props: { kind: 'dsd', label: 'Calls' },
   },
+  // Contact lists — the sortable list half of a map view, as a right-pane
+  // companion (the map stays the main-pane content). Shown by default.
+  { id: 'adsb:list', pane: 'right', defaultRight: true, sink: 'adsb', label: 'Aircraft' },
+  { id: 'aprs:list', pane: 'right', defaultRight: true, sink: 'aprs', label: 'Stations' },
+  { id: 'sensors:rtl_433', pane: 'right', defaultRight: true, sink: 'rtl_433', label: 'Sensors' },
   // Trunk following (P25Trunk): who's talking on the system now and
   // recent calls with playback — the companion to the wideband waterfall.
   {
