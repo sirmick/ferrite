@@ -22,7 +22,9 @@ tests/modes/<slug>/
 
 Each proven mode keeps a trimmed copy of its capture as a committed
 fixture, replayed by `cargo test -p ferrited --bin ferrited
-mode_proof_fixtures_replay` (and in CI):
+mode_proof_fixtures_replay` — part of the local gate,
+`scripts/ci-local.sh` (GitHub Actions doesn't fetch LFS, so it skips
+them):
 
 ```
 tests/modes/<slug>/
