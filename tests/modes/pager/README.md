@@ -27,9 +27,11 @@ or publish `capture.cf32`.
 | 23.56 | 2 | 2 |
 | (−1.1, 30.05, 31.7: outside the capture) | 9 | — |
 
-Open: why one frame decodes 1/7 on replay. Same result at 1× and 4×, so
-not a pacing problem. Likely decoder state the live session carried
-into the window (the replay starts cold); unproven.
+Diagnosed (HEADWINDS #24): replay is deterministic, and the carrier sits
+~900 Hz below centre all capture, so this 4-level frame is marginal.
+`decode pager --path tests/modes/pager/capture.cf32 --freq 929.6143M`
+(+300 Hz) decodes **18 pages = the live count**. Why live coped at the
+nominal centre (FLEX's long-memory slicing envelope?) is unproven.
 
 ## Steps
 

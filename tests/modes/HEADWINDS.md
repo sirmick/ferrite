@@ -7,7 +7,7 @@ matters to an agent, status.
 
 | Fixed | Open | Decision / environment |
 |---|---|---|
-| 1 2 3 4 6 7 8 9 11 12 13 15 16 17 19 21 23 25 26 27 · 5 (timeout, untested live) | 10 14 20 22 24 | 18 (station table — Mick) |
+| 1 2 3 4 6 7 8 9 11 12 13 14 15 16 17 19 21 22 23 25 26 27 · 5 (timeout, untested live) | 10 20 24 (diagnosed) | 18 (station table — Mick) |
 
 ## 2026-11-09 — offline decode for every mode (setup session)
 
@@ -77,7 +77,7 @@ matters to an agent, status.
 13. **Stale help:** `capture iq --wideband` still says it "clobbers the
     live preset" (it's a live tee now). **Fixed.**
 14. **Sidecar naming differs:** `samples/` uses `foo.wav.json`, captures
-    use `foo.json`. Open.
+    use `foo.json`. **Fixed:** `decode` reads either.
 15. **`cargo test -p ferrite-blocks --test ft8_e2e` runs 0 tests silently**
     (`#![cfg(feature = "ft8")]`). Worse: CI's release step ran
     `-p ferrite-blocks` with the crate's empty default features, so the
@@ -119,8 +119,11 @@ matters to an agent, status.
     reply. Verified: rtl_433 15 s, live 5 = replay 5.
 22. **Bursty modes need long captures.** APRS 60 s → nothing; 150 s → 3
     frames. The agent has no cheap way to know traffic density first —
-    `listen` counts help; a `listen` that captures on the first decode
-    would save the guess. Open.
+    `listen` counts help. **Fixed:** `listen --capture <path> --until N
+    --secs <ceiling>` records the channel for exactly the listen window
+    and stops after N decodes — the reply's decodes *are* the capture's
+    proof. Verified: APRS, stopped at 30 s on the 2nd frame; replay of
+    the 30 s capture = the same 2 frames.
 
 ## 2026-11-10 — pager
 
@@ -133,7 +136,16 @@ matters to an agent, status.
     redacted. The daemon's own store (`.ferrite-state`) still keeps
     pages — it's the operator's receiver.
 24. **Replay misses part of one FLEX frame** (1 of 7 pages) that live
-    decoded — same at 1× and 4×. Open (decoder cold-start?).
+    decoded — same at 1× and 4×. **Diagnosed, open:** replay is
+    deterministic (4 identical runs). The pager's carrier sits ~900 Hz
+    below the channel centre for the whole capture (not the RSPdx clock —
+    NWR / APRS show different offsets), so this 4-level frame is
+    marginal: `decode --freq 929.6143M` (+300 Hz) recovers all 18 = the
+    live count. Live presumably tolerated it via FLEX state the cold
+    replay lacks (its slicing envelope averages every sync since lock), but
+    a replay-twice warm-up didn't reproduce live, so that's unproven. Real
+    fix candidate: centre the FSK before the FLEX slicer (an AFC on the
+    discriminator output, or retune by the measured carrier offset).
 
 ## 2026-11-10 — nwr
 

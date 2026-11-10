@@ -398,6 +398,12 @@ enum Cmd {
         /// Replace private message bodies (pager) in the reply.
         #[arg(long)]
         redact: bool,
+        /// Record the channel IQ for the listen window to this `.cf32`.
+        #[arg(long)]
+        capture: Option<String>,
+        /// Stop early after this many decodes (`--secs` is the ceiling).
+        #[arg(long)]
+        until: Option<u64>,
     },
     /// Trunk following — a radio-owning mode like the spectrum analyzer
     /// (the `trunk-p25` preset, as the catalog loads it): `trunk start`
@@ -1611,6 +1617,8 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             secs,
             force,
             redact,
+            capture,
+            until,
         } => {
             let v = server
                 .listen_op(mcp::ListenArgs {
@@ -1628,6 +1636,8 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     secs,
                     force,
                     redact,
+                    capture_out: capture,
+                    until,
                     note: None,
                 })
                 .await

@@ -62,6 +62,32 @@ pub struct ListenReq {
     /// Replace private message bodies (pager) in the reply.
     #[serde(default)]
     pub redact: bool,
+    /// Record the channel IQ (`.cf32` + sidecar) for exactly the listen
+    /// window, so the decodes in this reply are that capture's live
+    /// proof — no second call, no guessing a capture length.
+    #[serde(default)]
+    pub capture_out: Option<String>,
+    /// Stop listening (and capturing) early once this many decodes have
+    /// arrived — for bursty channels (APRS, pagers): give `secs` as the
+    /// ceiling.
+    #[serde(default)]
+    pub until: Option<u64>,
+}
+
+/// Records of `kinds` folded after `start_seq`, each seq once.
+fn count_new(store: &crate::decoder_store::DecoderStore, kinds: &[String], start_seq: u64) -> u64 {
+    kinds
+        .iter()
+        .filter_map(|k| store.snapshot_kind(k))
+        .map(|ks| {
+            let mut seen = std::collections::HashSet::new();
+            ks.recent
+                .iter()
+                .chain(ks.current.values())
+                .filter(|r| r.seq > start_seq && seen.insert(r.seq))
+                .count() as u64
+        })
+        .sum()
 }
 
 fn caller(headers: &HeaderMap) -> String {
@@ -456,7 +482,56 @@ pub async fn post_listen(
     let store = state.decoder_store();
     let start_seq = store.snapshot().seq;
     let before = health_now(&state);
-    tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+    // Optional capture of the window: the channel tee, as `capture iq`.
+    let capture = match &req.capture_out {
+        Some(out) => {
+            let block = state
+                .iq_tee_block(None)
+                .await
+                .map_err(|e| AppError::bad_request("LISTEN_FAILED", format!("capture: {e:?}")))?;
+            if let Some(parent) = std::path::Path::new(out).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let started = crate::capture::now_ms();
+            state
+                .apply_block_params(
+                    &block,
+                    json!({ "record_path": out, "record_max_seconds": secs + 2.0 }),
+                )
+                .await
+                .map_err(|e| AppError::bad_request("LISTEN_FAILED", format!("capture: {e:#}")))?;
+            Some((block, out.clone(), started))
+        }
+        None => None,
+    };
+    let t_listen = std::time::Instant::now();
+    let window = Duration::from_secs_f64(secs);
+    loop {
+        let left = window.saturating_sub(t_listen.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        tokio::time::sleep(left.min(Duration::from_secs(1))).await;
+        if req
+            .until
+            .is_some_and(|n| count_new(&store, &kinds, start_seq) >= n)
+        {
+            break;
+        }
+    }
+    let secs = t_listen.elapsed().as_secs_f64();
+    if let Some((block, path, started)) = &capture {
+        let _ = state
+            .apply_block_params(block, json!({ "record_path": "" }))
+            .await;
+        let sidecar = crate::capture::stamp_sidecar(
+            std::path::Path::new(path),
+            *started,
+            &state.get_source().await,
+        )
+        .await;
+        out["capture"] = json!({ "path": path, "block": block, "sidecar": sidecar });
+    }
     // One diag tick so the counters cover the whole window.
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     let after = health_now(&state);

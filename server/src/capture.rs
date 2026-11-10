@@ -958,7 +958,10 @@ impl AppState {
     /// The channelizer a narrowband IQ capture tees: `requested` when it
     /// names one in the running preset, else `chan` / the only one. A
     /// multi-channel preset without `chan` (`ais`) must say which.
-    async fn iq_tee_block(&self, requested: Option<&str>) -> Result<String, CaptureError> {
+    pub(crate) async fn iq_tee_block(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<String, CaptureError> {
         let doc = self.get_flowgraph().await;
         let group = crate::source_policy::ChanGroup::from_doc(&doc).ok_or_else(|| {
             CaptureError::Invalid(

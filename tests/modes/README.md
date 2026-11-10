@@ -20,16 +20,19 @@ tests/modes/<slug>/
 
 ## Procedure (all MCP; the CLI verb is the same op)
 
-1. `listen` — preset + station profile row + tune + start; `secs` long
-   enough for the mode (FT8 ≥ 16, WSPR ≥ 130). Must decode live.
-2. `start_capture_iq` with `out: tests/modes/<slug>/capture.cf32` — the
-   narrowband channel tee, while the signal is still on; for slot modes
-   start before a slot boundary and run past the next one. The job's
-   sidecar is stamped with `start_unix_ms` and the source config.
-3. `decode` with `path: tests/modes/<slug>/capture.cf32` and the same
-   preset — the replayed decode must agree with the live one.
-4. Write `README.md` + `proof.json`; add the mode's row below.
-5. Log anything that fought you in [HEADWINDS.md](HEADWINDS.md).
+1. **Live + capture in one call:** `listen` with the preset, `secs` as the
+   ceiling, `capture_out: tests/modes/<slug>/capture.cf32`, and for
+   bursty channels `until: N` (stop after N decodes). The reply's decodes
+   are exactly what the capture holds; its `capture.sidecar` has
+   `start_unix_ms` and the front end. For slot modes start ~2 s before a
+   boundary and run past the next one (FT8 ≥ 16 s, WSPR ≥ 125 s).
+   (`start_capture_iq` still works mid-listen; its job carries the
+   `live_decodes` of its window.)
+2. **Replay:** `decode` with `path:` the capture and the same preset —
+   `transcribe: true` for voice channels, `redact: true` for pagers. It
+   must agree with step 1.
+3. Write `README.md` + the JSON replies; add the mode's row below.
+4. Log anything that fought you in [HEADWINDS.md](HEADWINDS.md).
 
 ## Status
 

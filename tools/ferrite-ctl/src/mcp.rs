@@ -1020,6 +1020,16 @@ pub struct ListenArgs {
     /// Replace private message bodies (pager) with `<redacted N chars>`.
     #[serde(default)]
     pub redact: bool,
+    /// Record the channel IQ (`.cf32` + sidecar) for exactly the listen
+    /// window — the reply's decodes are then that capture's live proof
+    /// (`decode` it later to check replay = live). E.g.
+    /// `tests/modes/<slug>/capture.cf32`.
+    #[serde(default)]
+    pub capture_out: Option<String>,
+    /// Stop early once this many decodes arrived (`secs` is the
+    /// ceiling) — bursty channels: APRS, pagers, rtl_433.
+    #[serde(default)]
+    pub until: Option<u64>,
     /// Optional "why" note for the activity transcript.
     #[serde(default)]
     pub note: Option<String>,
@@ -1847,7 +1857,7 @@ impl FerriteServer {
                     "preset": args.preset,
                     "antenna": args.antenna, "gain_db": args.gain_db, "agc": args.agc,
                     "station": args.station, "secs": secs, "force": args.force,
-                    "redact": args.redact,
+                    "redact": args.redact, "capture_out": args.capture_out, "until": args.until,
                 }),
                 "listen",
                 args.note.as_deref(),
@@ -2896,7 +2906,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Listen at a frequency with a decoder, in one call: loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (give the dial as `freq_hz`, or — for the SSB data modes — the signal's RF centre as `carrier_hz` and the dial is derived from the decoder's `rx_freq_hz`; overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
+        description = "Listen at a frequency with a decoder, in one call: loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (give the dial as `freq_hz`, or — for the SSB data modes — the signal's RF centre as `carrier_hz` and the dial is derived from the decoder's `rx_freq_hz`; overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Proof in one call: `capture_out` records the channel IQ for the whole window (reply's `capture` has path + sidecar), `until` stops early after N decodes — so the decodes returned are exactly what that capture contains. Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
     )]
     async fn listen(
         &self,
