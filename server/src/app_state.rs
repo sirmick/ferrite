@@ -1241,6 +1241,10 @@ impl AppState {
     }
 
     pub fn set_trunk_session(&self, s: Option<TrunkSession>) {
+        // Names come from the system whose control channel this is.
+        if let Some(s) = &s {
+            crate::trs::bind(s.cc_hz);
+        }
         *self
             .inner
             .trunk_session

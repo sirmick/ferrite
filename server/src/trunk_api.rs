@@ -55,6 +55,97 @@ pub struct TrunkReq {
     /// Take the radio from a running receiver / the analyzer.
     #[serde(default)]
     pub force: bool,
+    /// Follow a site from the trunked-system directory by name (a
+    /// substring: `"loma prieta"`) instead of a control channel: its
+    /// control channels (the follower hunts across them) and a window
+    /// over as many of its voice channels as fit.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// The directory system (RadioReference sid) `site` is in, when the
+    /// name is ambiguous.
+    #[serde(default)]
+    pub system: Option<String>,
+}
+
+/// A site chosen from the directory: its control channels and the
+/// window centre for it.
+struct SitePlan {
+    sid: String,
+    name: String,
+    ccs: Vec<f64>,
+    center_hz: f64,
+}
+
+fn plan_site(query: &str, sid: Option<&str>) -> Result<SitePlan, String> {
+    let dir = crate::trs::directory().ok_or("no trunked-system directory is loaded")?;
+    let hits: Vec<_> = dir
+        .find_sites(sid, query)
+        .filter(|(_, s)| s.control_channels().next().is_some())
+        .collect();
+    let (sys, site) = match hits.as_slice() {
+        [one] => *one,
+        [] => {
+            return Err(format!(
+                "no P25 site with a control channel matches {query:?}"
+            ))
+        }
+        many => {
+            let names: Vec<String> = many
+                .iter()
+                .take(8)
+                .map(|(s, x)| format!("{} (system {})", x.name, s.sid))
+                .collect();
+            return Err(format!(
+                "{query:?} matches {} sites — be more specific or give `system`: {}",
+                many.len(),
+                names.join(", ")
+            ));
+        }
+    };
+    let freqs: Vec<f64> = site.freqs.iter().map(|(f, _)| *f).collect();
+    let ccs: Vec<f64> = site.control_channels().collect();
+    let center_hz = plan_window(&freqs, &ccs, USABLE_HALF_HZ);
+    Ok(SitePlan {
+        sid: sys.sid.clone(),
+        name: site.name.clone(),
+        ccs: ccs
+            .into_iter()
+            .filter(|f| (f - center_hz).abs() <= USABLE_HALF_HZ)
+            .collect(),
+        center_hz,
+    })
+}
+
+/// The window centre (on a 50 kHz grid, clear of the 6.25 kHz channel
+/// raster's centres) holding every control channel and as many of the
+/// site's frequencies as fit in ±`half`; ties go to the centre nearest
+/// their middle.
+fn plan_window(freqs: &[f64], ccs: &[f64], half: f64) -> f64 {
+    let lo = ccs.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = ccs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mid = |c: f64| {
+        let inside: Vec<f64> = freqs
+            .iter()
+            .copied()
+            .filter(|f| (f - c).abs() <= half)
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        let m = inside.iter().sum::<f64>() / inside.len().max(1) as f64;
+        (inside.len(), (m - c).abs())
+    };
+    let step = 50_000.0;
+    let mut best: Option<(f64, (usize, f64))> = None;
+    let mut c = ((hi - half) / step).ceil() * step;
+    while c <= lo + half {
+        let score = mid(c);
+        let better = best.is_none_or(|(_, b)| score.0 > b.0 || (score.0 == b.0 && score.1 < b.1));
+        if better {
+            best = Some((c, score));
+        }
+        c += step;
+    }
+    // Control channels wider apart than the window: centre on the first.
+    best.map_or_else(|| (lo / step).round() * step, |(c, _)| c)
 }
 
 /// `POST /api/trunk` — enter (or adjust) trunk following. Entering is
@@ -105,13 +196,40 @@ pub async fn post_trunk(
         ));
     };
 
-    // 2. Overrides.
-    let center = req.center_hz.unwrap_or(session.center_hz);
+    // 2. Overrides — a directory site names its CCs and window.
+    let plan = match &req.site {
+        Some(q) => Some(
+            plan_site(q, req.system.as_deref())
+                .map_err(|m| AppError::bad_request("TRUNK_SITE", m))?,
+        ),
+        None => None,
+    };
+    let center = req
+        .center_hz
+        .or(plan.as_ref().map(|p| p.center_hz))
+        .unwrap_or(session.center_hz);
     let cc = if req.cc_hz > 0.0 {
         req.cc_hz
+    } else if let Some(first) = plan.as_ref().and_then(|p| p.ccs.first()) {
+        *first
     } else {
         session.cc_hz
     };
+    // The follower hunts across the site's listed control channels (only
+    // one is on the air) — from the plan, or the site the CC belongs to.
+    let hunt: Vec<f64> = plan.as_ref().map_or_else(
+        || {
+            crate::trs::directory()
+                .and_then(|d| d.by_cc(cc))
+                .map(|(_, site)| site.control_channels().collect())
+                .unwrap_or_default()
+        },
+        |p| p.ccs.clone(),
+    );
+    let hunt: Vec<f64> = hunt
+        .into_iter()
+        .filter(|f| (f - center).abs() <= USABLE_HALF_HZ)
+        .collect();
     if (cc - center).abs() > USABLE_HALF_HZ {
         return bad(&format!(
             "the control channel must sit within ±{:.1} MHz of the window centre",
@@ -119,8 +237,9 @@ pub async fn post_trunk(
         ));
     }
     let mut src: Map<String, Value> = Map::new();
-    if let Some(c) = req.center_hz {
-        src.insert("center_freq_hz".into(), json!(c));
+    let new_center = (center - session.center_hz).abs() > 0.5;
+    if new_center {
+        src.insert("center_freq_hz".into(), json!(center));
     }
     if let Some(a) = &req.antenna {
         src.insert("antenna".into(), json!(a));
@@ -136,14 +255,15 @@ pub async fn post_trunk(
             .map_err(|e| AppError::radio_or_bad_request("TRUNK_FAILED", &e))?;
     }
     let mut follow = Map::new();
-    if req.center_hz.is_some() {
+    if new_center {
         // A centre-only retune is applied live, without the rebuild that
         // would hand the follower its new LO through `init`.
         follow.insert("lo_hz".into(), json!(center));
     }
-    if req.cc_hz > 0.0 {
-        follow.insert("cc_hz".into(), json!(req.cc_hz));
+    if (cc - session.cc_hz).abs() > 0.5 {
+        follow.insert("cc_hz".into(), json!(cc));
     }
+    follow.insert("cc_hunt_hz".into(), json!(hunt));
     if let Some(v) = req.voice {
         follow.insert("voice".into(), json!(v));
     }
@@ -167,7 +287,18 @@ pub async fn post_trunk(
     state.set_trunk_session(Some(session));
     let mut out = status(&state).await;
     out["front_end"] = json!({ "overrides": Value::Object(src) });
+    if let Some(p) = plan {
+        out["site_plan"] =
+            json!({"system": p.sid, "site": p.name, "control_hz": p.ccs, "center_hz": p.center_hz});
+    }
     Ok(Json(out))
+}
+
+/// `GET /api/trunk/systems` — the trunked-system directory (the
+/// operator's RadioReference exports): every system, its type, and its
+/// sites with their control channels; `bound` = the one followed now.
+pub async fn get_systems() -> Json<Value> {
+    Json(crate::trs::summary())
 }
 
 /// `GET /api/trunk/audio/:file` — one recorded call (`<ms>-tg<TG>.wav`)
@@ -231,7 +362,24 @@ async fn status(state: &AppState) -> Value {
         })
         .unwrap_or_default();
     let window = session.as_ref().map(|s| (s.center_hz, USABLE_HALF_HZ));
-    summarize(active, session.as_ref(), window, &records)
+    let mut out = summarize(active, session.as_ref(), window, &records);
+    // The control channel on the air — the follower may have hunted off
+    // the one it started on.
+    if let Some(f) = out["system"]["freq_hz"].as_f64() {
+        out["cc_hz"] = json!(f);
+    }
+    // Which directory system the names come from, and the site the
+    // control channel announces (CC frequencies repeat across a
+    // statewide system's sites, so not the one found by frequency).
+    let site = out["system"]["site_name"].clone();
+    out["directory"] = session
+        .as_ref()
+        .and_then(|s| crate::trs::directory().and_then(|d| d.by_cc(s.cc_hz)))
+        .map_or(
+            Value::Null,
+            |(sys, _)| json!({"system": sys.sid, "site": site}),
+        );
+    out
 }
 
 /// Pure fold of `trunk` records into the status payload.
@@ -318,6 +466,39 @@ fn summarize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_window_holds_its_control_channels_and_most_voice_channels() {
+        // SVRCS Central (site 2): 12 frequencies 769.08–774.48 MHz.
+        let freqs = [
+            769_081_250.0,
+            769_368_750.0,
+            769_618_750.0,
+            770_281_250.0,
+            770_556_250.0,
+            770_831_250.0,
+            771_181_250.0,
+            771_481_250.0,
+            771_781_250.0,
+            772_081_250.0,
+            774_206_250.0,
+            774_481_250.0,
+        ];
+        let ccs = [771_781_250.0, 772_081_250.0, 774_206_250.0, 774_481_250.0];
+        let c = plan_window(&freqs, &ccs, USABLE_HALF_HZ);
+        assert!(
+            freqs.iter().all(|f| (f - c).abs() <= USABLE_HALF_HZ),
+            "all 12 fit: {c}"
+        );
+        assert_eq!(c % 50_000.0, 0.0);
+        // BART: control channels 851.04–853.86 → one window.
+        let bart = [851_037_500.0, 851_637_500.0, 853_862_500.0];
+        let c = plan_window(&bart, &bart, USABLE_HALF_HZ);
+        assert!(bart.iter().all(|f| (f - c).abs() <= USABLE_HALF_HZ));
+        // CCs too far apart: centre on the lowest.
+        let wide = [450_000_000.0, 470_000_000.0];
+        assert_eq!(plan_window(&wide, &wide, USABLE_HALF_HZ), 450_000_000.0);
+    }
 
     #[test]
     fn summarize_pairs_calls_with_their_ends_and_flags_the_window() {

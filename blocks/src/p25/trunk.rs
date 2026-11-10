@@ -97,6 +97,10 @@ const RRC_SPAN: usize = 8;
 /// AFC time constant: the control channel's discriminator mean is
 /// folded into the frequency correction over about this long.
 const AFC_TAU_S: f64 = 2.0;
+/// No good TSBK for this long on the control channel: hunt to the next
+/// of `cc_hunt_hz` (a site's listed control channels are alternates —
+/// only one is on the air).
+const CC_HUNT_S: f64 = 3.0;
 /// AFC pull-in limit (≈ 6.5 ppm at 770 MHz).
 const AFC_MAX_HZ: f64 = 5_000.0;
 
@@ -540,6 +544,9 @@ pub struct P25TrunkParams {
     pub record_dir: String,
     /// dsd-fme path (empty = `$FERRITE_DSD_FME` / PATH).
     pub helper_path: String,
+    /// The site's control-channel candidates, Hz (live): while `cc_hz`
+    /// decodes nothing for [`CC_HUNT_S`], move to the next.
+    pub cc_hunt_hz: Vec<f64>,
 }
 
 impl Default for P25TrunkParams {
@@ -551,6 +558,7 @@ impl Default for P25TrunkParams {
             voice: true,
             record_dir: String::new(),
             helper_path: String::new(),
+            cc_hunt_hz: Vec::new(),
         }
     }
 }
@@ -566,6 +574,7 @@ struct Stats {
     skipped_busy: u64,
     voice_samples: u64,
     tap_dropped: u64,
+    cc_hunts: u64,
 }
 
 pub struct P25Trunk {
@@ -592,6 +601,9 @@ pub struct P25Trunk {
     /// Calls opened so far (each call's `seq`).
     call_seq: u64,
     playout: Playout,
+    /// Good TSBKs seen so far, and when the count last rose (block time).
+    cc_ok: u64,
+    cc_ok_at: f64,
 }
 
 /// Carrier key: the frequency to the Hz.
@@ -623,6 +635,8 @@ impl P25Trunk {
             last_verdict: None,
             call_seq: 0,
             playout: Playout::default(),
+            cc_ok: 0,
+            cc_ok_at: 0.0,
         })
     }
 
@@ -649,6 +663,32 @@ impl P25Trunk {
         );
         self.carriers.clear();
         self.playout.end_all();
+    }
+
+    /// Move to the next control-channel candidate when this one has
+    /// decoded nothing for [`CC_HUNT_S`].
+    fn hunt_cc(&mut self) {
+        let now = self.now_s();
+        let ok = self.dec.frames.stats.tsbk_ok;
+        if ok > self.cc_ok {
+            self.cc_ok = ok;
+            self.cc_ok_at = now;
+            return;
+        }
+        if self.params.cc_hunt_hz.is_empty() || self.lo_hz <= 0.0 || now - self.cc_ok_at < CC_HUNT_S
+        {
+            return;
+        }
+        let list = &self.params.cc_hunt_hz;
+        let at = list
+            .iter()
+            .position(|f| (f - self.params.cc_hz).abs() < 1.0);
+        let next = list[at.map_or(0, |i| (i + 1) % list.len())];
+        tracing::info!(target: "decoder::p25", from = self.params.cc_hz, to = next, "no control channel decoded — trying the next");
+        self.params.cc_hz = next;
+        self.stats.cc_hunts += 1;
+        self.cc_ok_at = now;
+        self.retune();
     }
 
     /// The frequency error at `freq_hz` (a crystal error scales with
@@ -1060,6 +1100,7 @@ impl Block for P25Trunk {
             match (k.as_str(), v) {
                 ("cc_hz", v) if v.is_number() => {
                     self.params.cc_hz = v.as_f64().unwrap_or(0.0);
+                    self.cc_ok_at = self.now_s();
                     self.retune();
                 }
                 ("lo_hz", v) if v.is_number() => {
@@ -1080,6 +1121,10 @@ impl Block for P25Trunk {
                     }
                 }
                 ("record_dir", Value::String(s)) => self.params.record_dir.clone_from(s),
+                ("cc_hunt_hz", Value::Array(a)) => {
+                    self.params.cc_hunt_hz = a.iter().filter_map(Value::as_f64).collect();
+                    self.cc_ok_at = self.now_s();
+                }
                 _ => return Ok(false),
             }
         }
@@ -1112,6 +1157,7 @@ impl Block for P25Trunk {
                 for e in evs {
                     self.handle(e);
                 }
+                self.hunt_cc();
                 if !self.carriers.is_empty() {
                     self.service_carriers(src);
                 }
@@ -1168,6 +1214,8 @@ impl Block for P25Trunk {
             "syncs_cum": f.syncs,
             "tsbk_ok_cum": f.tsbk_ok,
             "tsbk_bad_cum": f.tsbk_bad,
+            "cc_hunt_hz": self.params.cc_hunt_hz,
+            "cc_hunts_cum": s.cc_hunts,
             "calls_cum": self.dec.tracker.stats.calls,
             "carriers": self.carriers.len(),
             "voice_calls": calls,
@@ -1482,5 +1530,36 @@ mod tests {
         take(&mut p, 1_000);
         p.gc(12.0);
         assert!(p.talks.is_empty());
+    }
+
+    #[test]
+    fn a_silent_control_channel_hunts_through_the_sites_candidates() {
+        let fs = 480_000.0;
+        let mut t = P25Trunk::new(P25TrunkParams {
+            input_rate_hz: fs,
+            cc_hz: 772_080_000.0,
+            cc_hunt_hz: vec![771_780_000.0, 772_080_000.0, 772_150_000.0],
+            ..P25TrunkParams::default()
+        })
+        .unwrap();
+        t.lo_hz = 772_000_000.0;
+        t.retune();
+        let quiet = vec![Complex::<f32>::default(); 48_000];
+        let step = |t: &mut P25Trunk, secs: f64| {
+            for _ in 0..(secs * 10.0) as usize {
+                t.disc.clear();
+                t.cc.push(&quiet, &mut t.disc);
+                t.dec.push(&t.disc);
+                t.samples += quiet.len() as u64;
+                t.hunt_cc();
+            }
+        };
+        step(&mut t, 2.0);
+        assert_eq!(t.params.cc_hz, 772_080_000.0, "not yet");
+        step(&mut t, 1.5);
+        assert_eq!(t.params.cc_hz, 772_150_000.0, "next candidate");
+        step(&mut t, 3.5);
+        assert_eq!(t.params.cc_hz, 771_780_000.0, "wraps around");
+        assert_eq!(t.stats.cc_hunts, 2);
     }
 }
