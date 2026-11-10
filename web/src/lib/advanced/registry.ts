@@ -29,6 +29,7 @@ import JournalView from './JournalView.svelte';
 import TranscriptView from './TranscriptView.svelte';
 import CallLogView from './CallLogView.svelte';
 import TrunkView from './TrunkView.svelte';
+import ImageView from './ImageView.svelte';
 import {
   VIEW_SPECS,
   defaultRightOf,
@@ -64,6 +65,8 @@ function componentFor(id: string): Component<any> {
       return CallLogView;
     case 'trunk':
       return TrunkView;
+    case 'image':
+      return ImageView;
     case 'transcript':
       return TranscriptView;
     default:

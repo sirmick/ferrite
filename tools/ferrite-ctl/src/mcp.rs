@@ -617,6 +617,16 @@ pub struct ReferenceImageArgs {
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct DecodedImageArgs {
+    /// Picture id (the `id` of a `kind=image` record). Omit for the newest.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Only this mode (`wefax`, …) when picking the newest.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct SigwikiIdentifyArgs {
     /// The signal's frequency, Hz (a `spectrum` peak's `freq_hz`).
     pub freq_hz: f64,
@@ -2387,6 +2397,51 @@ impl FerriteServer {
         self.http.get_bytes(&format!("/api/ui-views/{pane}")).await
     }
 
+    /// A decoded picture (`kind=image` record → its PNG).
+    pub(crate) async fn decoded_image_op(
+        &self,
+        args: DecodedImageArgs,
+    ) -> Result<(Value, Vec<u8>, String), McpError> {
+        let kind = self
+            .decodes_op(DecodesArgs {
+                kind: Some("image".into()),
+            })
+            .await?;
+        let mut pics: Vec<Value> = kind
+            .get("current")
+            .and_then(Value::as_object)
+            .map(|m| m.values().filter_map(|r| r.get("data").cloned()).collect())
+            .unwrap_or_default();
+        pics.retain(|p| {
+            args.id.as_deref().is_none_or(|id| p["id"] == id)
+                && args.mode.as_deref().is_none_or(|m| p["mode"] == m)
+                && p["path"].is_string()
+        });
+        pics.sort_by_key(|p| {
+            p["id"]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0)
+        });
+        let Some(pic) = pics.pop() else {
+            return Err(McpError::invalid_params(
+                "no decoded picture yet (kind=image has none with a file) — run an image preset (`wefax`) through a chart first",
+                None,
+            ));
+        };
+        let file = pic["path"]
+            .as_str()
+            .and_then(|p| p.rsplit('/').next())
+            .unwrap_or_default()
+            .to_string();
+        let mode = pic["mode"].as_str().unwrap_or("wefax").to_string();
+        let (bytes, mime) = self
+            .http
+            .get_bytes(&format!("/api/images/{mode}/{file}"))
+            .await?;
+        Ok((pic, bytes, mime))
+    }
+
     /// `GET /api/presets/<name>` refs + the reference image bytes.
     pub(crate) async fn reference_image_op(
         &self,
@@ -3088,6 +3143,17 @@ impl FerriteServer {
     }
 
     #[tool(
+        description = "A picture an image decoder made — a WEFAX weather chart (the `wefax` preset), later SSTV — returned as an image you can read (isobars, fronts, H/L centres, the title block), with its record: `{id, mode, event (start/phased/progress/end), lines, width, ioc, lpm, slant_ppm, path}`. Newest by default; `id` picks one, `mode` filters. A chart still painting returns what's painted so far. List them with `decodes kind=image`."
+    )]
+    async fn decoded_image(
+        &self,
+        Parameters(args): Parameters<DecodedImageArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let (info, bytes, mime) = self.decoded_image_op(args).await?;
+        ok_json_image(&info, &bytes, &mime)
+    }
+
+    #[tool(
         description = "A preset's reference picture — the sigidwiki waterfall of the signal it decodes (CW dashes, FT8 tone blocks, POCSAG bursts, RTTY's two tones…) — returned as an image (you see it; the operator sees it on this tool's card), with the sigidwiki page URL. Compare against `spectrogram` / `view_snapshot` to identify a signal by eye. Presets without one: 404."
     )]
     async fn reference_image(
@@ -3229,6 +3295,7 @@ Identify — the Signal Identification Guide (sigidwiki.com, ~600 signals), cach
 
 Decode
 - `decodes` — structured decoder output by kind (ft8, wspr, aprs, adsb, ais, pager, cw, fldigi, rds, transcribe, …); `reset_decodes` after retuning.
+- `decoded_image` — a picture an image decoder made (WEFAX chart from the `wefax` preset), returned as an image you can read; list them with `decodes kind=image`.
 - `await_events` — block until the next record of a kind lands (event plane; no polling or sleeping); also `jobs/<id>` for captures.
 - `spot_map` — where FT8/FT4/WSPR stations heard are: map card + distance/bearing table.
 - `transcribe` — speech-to-text on a voice preset.

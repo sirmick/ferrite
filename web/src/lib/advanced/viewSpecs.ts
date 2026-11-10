@@ -59,6 +59,8 @@ export const VIEW_SPECS: ViewSpec[] = [
   { id: 'adsb', pane: 'left', sink: 'adsb', label: 'ADS-B' },
   // APRS (AX.25 packet) — station map + table + packet console.
   { id: 'aprs', pane: 'left', sink: 'aprs', label: 'APRS' },
+  // Decoded pictures (WEFAX charts, …) — the chart is the content.
+  { id: 'image', pane: 'left', sink: 'image', label: 'Images' },
   // fldigi family (RTTY/PSK31/CW/MT63/Olivia/…/RSID) — RX-text Journal.
   { id: 'fldigi', pane: 'left', sink: 'fldigi', label: 'Journal' },
   // Text decoders that are not keyboard modes: one Journal each, so the
