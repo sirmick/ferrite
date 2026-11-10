@@ -337,6 +337,9 @@ impl Http {
         );
         let mut opts = MqttOptions::new(id, host, port);
         opts.set_keep_alive(Duration::from_secs(15));
+        // rumqttc's 10 kB default refuses a job record carrying its
+        // window's live decodes (a trunk capture's ran 13 kB).
+        opts.set_max_packet_size(8 * 1024 * 1024, 8 * 1024 * 1024);
         let (client, mut eventloop) = AsyncClient::new(opts, 64);
         let kind = kind.trim_matches('/');
         let topic = format!("ferrite/state/{kind}");

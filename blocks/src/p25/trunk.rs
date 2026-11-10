@@ -17,7 +17,12 @@
 //!   for an FDMA one). Encrypted grants are skipped. A carrier with no
 //!   call left is closed after [`CARRIER_IDLE_S`].
 //! - **Per call**: speech is written to `<record_dir>/<start>-tg<TG>.wav`
-//!   (8 kHz mono) when `record_dir` is set, and mixed onto `out`. Its
+//!   (8 kHz mono) when `record_dir` is set, and queued for `out`, which
+//!   plays one talker at a time (scanner-style hold, see `play`).
+//! - **Demod**: every channel (control and voice) goes through an RRC
+//!   matched filter and a symbol-spaced differential detector
+//!   ([`Detector::Differential`]) — simulcast LSM needs it — tuned with an
+//!   AFC learnt off the control channel (the radio's ppm error). Its
 //!   `end` record carries `voice` (`clear` / `encrypted` / `unverified`),
 //!   and for clear calls `voiced_s` and the `path`.
 //! - **Clear-only rule**: a vocoder fed ciphertext still outputs "speech"
@@ -66,10 +71,57 @@ pub const CARRIER_IDLE_S: f64 = 3.0;
 /// Fraction of the input rate usable for channels (the analog filter's
 /// flat part at 9.6 MS/s / 8 MHz).
 const USABLE_FRACTION: f64 = 0.4;
-/// Speech kept for the `out` mix per call (2 s).
-const MIX_CAP: usize = 16_000;
+/// Speech queued for `out` per call (4 s) — a call waiting its turn, or
+/// not yet confirmed clear, keeps its latest.
+const TALK_CAP: usize = 32_000;
+/// Jitter buffer: a talker starts (and restarts after running dry) once
+/// this much is queued (300 ms) — dsd-fme hands Phase II speech back in
+/// bursts (a 4V burst is 80 ms), late and unevenly.
+const PREBUFFER: usize = 2_400;
+/// Speech the helper delivers this long after its call ended (the
+/// control channel's end runs ahead of dsd-fme) still plays.
+const LATE_S: f64 = 1.0;
 /// Cap on owed `out` samples (1 s).
 const MAX_OWED: f64 = 8_000.0;
+/// `out` holds one talker: after this much quiet (8 kHz samples, 1.5 s)
+/// it moves to another talkgroup's call.
+const HOLD_SAMPLES: usize = 12_000;
+/// Phase 1 symbol rate (C4FM / CQPSK, the control channel too).
+pub const P1_SYMBOL_RATE: f64 = 4_800.0;
+/// Phase II symbol rate (H-DQPSK).
+pub const P2_SYMBOL_RATE: f64 = 6_000.0;
+/// Pulse shaping: root raised cosine, α 0.2 (LSM / H-DQPSK).
+const RRC_ALPHA: f64 = 0.2;
+/// RRC span each side, symbols.
+const RRC_SPAN: usize = 8;
+/// AFC time constant: the control channel's discriminator mean is
+/// folded into the frequency correction over about this long.
+const AFC_TAU_S: f64 = 2.0;
+/// AFC pull-in limit (≈ 6.5 ppm at 770 MHz).
+const AFC_MAX_HZ: f64 = 5_000.0;
+
+/// The control channel's detector (Phase 1, 4800 Bd).
+const CC_DETECTOR: Detector = Detector::Differential {
+    symbol_rate_hz: P1_SYMBOL_RATE,
+};
+
+/// How a [`Ddc`] turns its channel into the samples a slicer reads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Detector {
+    /// Plain FM discriminator.
+    Fm,
+    /// An RRC matched filter, then the phase change across one symbol
+    /// (`y[n]·y*[n−sps]`) scaled to the deviation it stands for — the
+    /// same four levels as the discriminator (C4FM's ±600 / ±1800 Hz
+    /// *are* ±π/4 / ±3π/4 per symbol at 4800 Bd), so it serves C4FM,
+    /// simulcast CQPSK (LSM) and Phase II H-DQPSK alike. A plain
+    /// discriminator integrates noise across the whole symbol and wraps
+    /// on the ±3π/4 steps. Off-air on SVRCS's Central simulcast cell
+    /// (2026-11-10): control channel 39 % → 4 % bad TSBKs (3× the good
+    /// ones); Phase II voice 41 % → 83 % clean AMBE frames (with the AFC),
+    /// ¼ as many heavily-errored ones.
+    Differential { symbol_rate_hz: f64 },
+}
 
 /// Frequency shift → decimate → FM discriminate, at [`CHANNEL_RATE_HZ`].
 pub struct Ddc {
@@ -85,10 +137,58 @@ pub struct Ddc {
     chan_taps: Vec<f32>,
     line: Vec<Complex<f32>>,
     pos: usize,
+    det: Detector,
+    /// [`Detector::Differential`]: the RRC (its delay line doubled, like the
+    /// channel filter's), and the last `sps` filtered samples.
+    rrc_taps: Vec<f32>,
+    rrc_line: Vec<Complex<f32>>,
+    rrc_pos: usize,
+    sym_hist: VecDeque<Complex<f32>>,
+}
+
+/// Of the calls with speech waiting (`(seq, tg)`), the one to play
+/// after `held`: its talkgroup's first, else the oldest.
+fn pick_talker(
+    held: Option<(u64, u32)>,
+    waiting: impl Iterator<Item = (u64, u32)>,
+) -> Option<(u64, u32)> {
+    let tg = held.map(|(_, tg)| tg);
+    waiting.min_by_key(|&(seq, t)| (Some(t) != tg, seq))
+}
+
+/// Root-raised-cosine taps, unit DC gain.
+fn rrc_taps(sps: usize, alpha: f64, span: usize) -> Vec<f32> {
+    use std::f64::consts::PI;
+    #[allow(clippy::cast_precision_loss)]
+    let sps_f = sps as f64;
+    let half = span * sps;
+    #[allow(clippy::cast_precision_loss)]
+    let h: Vec<f64> = (0..=2 * half)
+        .map(|i| {
+            let t = (i as f64 - half as f64) / sps_f;
+            if t.abs() < 1e-9 {
+                1.0 - alpha + 4.0 * alpha / PI
+            } else if ((4.0 * alpha * t).abs() - 1.0).abs() < 1e-9 {
+                alpha / 2f64.sqrt()
+                    * ((1.0 + 2.0 / PI) * (PI / (4.0 * alpha)).sin()
+                        + (1.0 - 2.0 / PI) * (PI / (4.0 * alpha)).cos())
+            } else {
+                ((PI * t * (1.0 - alpha)).sin() + 4.0 * alpha * t * (PI * t * (1.0 + alpha)).cos())
+                    / (PI * t * (1.0 - (4.0 * alpha * t).powi(2)))
+            }
+        })
+        .collect();
+    let sum: f64 = h.iter().sum();
+    #[allow(clippy::cast_possible_truncation)]
+    h.iter().map(|v| (v / sum) as f32).collect()
 }
 
 impl Ddc {
     pub fn new(input_rate_hz: f64, shift_hz: f64) -> Result<Self> {
+        Self::with_detector(input_rate_hz, shift_hz, Detector::Fm)
+    }
+
+    pub fn with_detector(input_rate_hz: f64, shift_hz: f64, det: Detector) -> Result<Self> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let factor = ((input_rate_hz / CHANNEL_RATE_HZ).round() as usize).max(2);
         let taps = crate::decimator::design_kaiser_lpf(
@@ -115,6 +215,14 @@ impl Ddc {
             (CHANNEL_EDGE_HZ / out_rate) as f32,
             6.0,
         );
+        let (sps, rrc) = match det {
+            Detector::Fm => (1, vec![1.0]),
+            Detector::Differential { symbol_rate_hz } => {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let sps = ((out_rate / symbol_rate_hz).round() as usize).max(2);
+                (sps, rrc_taps(sps, RRC_ALPHA, RRC_SPAN))
+            }
+        };
         Ok(Self {
             nco,
             decim,
@@ -126,6 +234,11 @@ impl Ddc {
             line: vec![Complex::new(0.0, 0.0); 2 * chan_taps.len()],
             chan_taps,
             pos: 0,
+            det,
+            rrc_line: vec![Complex::new(0.0, 0.0); 2 * rrc.len()],
+            rrc_taps: rrc,
+            rrc_pos: 0,
+            sym_hist: VecDeque::from(vec![Complex::new(0.0, 0.0); sps]),
         })
     }
 
@@ -143,17 +256,7 @@ impl Ddc {
 
     /// One sample through the channel filter.
     fn channel(&mut self, x: Complex<f32>) -> Complex<f32> {
-        let n = self.chan_taps.len();
-        self.line[self.pos] = x;
-        self.line[self.pos + n] = x;
-        self.pos = (self.pos + 1) % n;
-        // line[pos .. pos+n] is oldest → newest.
-        let win = &self.line[self.pos..self.pos + n];
-        let mut acc = Complex::new(0.0, 0.0);
-        for (h, v) in self.chan_taps.iter().rev().zip(win) {
-            acc += v * *h;
-        }
-        acc
+        fir(&self.chan_taps, &mut self.line, &mut self.pos, x)
     }
 
     /// Wideband samples in, discriminator samples (full scale = 5 kHz
@@ -161,6 +264,11 @@ impl Ddc {
     pub fn push(&mut self, src: &[Complex<f32>], out: &mut Vec<f32>) {
         #[allow(clippy::cast_possible_truncation)]
         let k = (self.out_rate / (std::f64::consts::TAU * FULL_SCALE_DEV_HZ)) as f32;
+        // Phase across one symbol → the deviation it stands for.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        let k_sym = (self.out_rate
+            / self.sym_hist.len() as f64
+            / (std::f64::consts::TAU * FULL_SCALE_DEV_HZ)) as f32;
         for x in src {
             self.chunk[self.n] = self.nco.mix_down_one(x.re, x.im);
             self.n += 1;
@@ -168,17 +276,47 @@ impl Ddc {
                 self.n = 0;
                 let (yr, yi) = self.decim.execute(&self.chunk);
                 let y = self.channel(Complex::new(yr, yi));
-                let d = y * self.prev.conj();
-                self.prev = y;
-                out.push((d.im.atan2(d.re) * k).clamp(-1.0, 1.0));
+                let v = match self.det {
+                    Detector::Fm => {
+                        let d = y * self.prev.conj();
+                        self.prev = y;
+                        d.im.atan2(d.re) * k
+                    }
+                    Detector::Differential { .. } => {
+                        let y = fir(&self.rrc_taps, &mut self.rrc_line, &mut self.rrc_pos, y);
+                        let old = self.sym_hist.pop_front().unwrap_or_default();
+                        self.sym_hist.push_back(y);
+                        let d = y * old.conj();
+                        d.im.atan2(d.re) * k_sym
+                    }
+                };
+                out.push(v.clamp(-1.0, 1.0));
             }
         }
     }
 }
 
-/// A call's speech: the `out` mix queue and the optional WAV.
+/// One sample through an FIR whose delay line is doubled (so a window
+/// is always contiguous).
+fn fir(taps: &[f32], line: &mut [Complex<f32>], pos: &mut usize, x: Complex<f32>) -> Complex<f32> {
+    let n = taps.len();
+    line[*pos] = x;
+    line[*pos + n] = x;
+    *pos = (*pos + 1) % n;
+    // line[pos .. pos+n] is oldest → newest.
+    let win = &line[*pos..*pos + n];
+    let mut acc = Complex::new(0.0, 0.0);
+    for (h, v) in taps.iter().rev().zip(win) {
+        acc += v * *h;
+    }
+    acc
+}
+
+/// A call's recording (its `out` queue is the [`Playout`] talk `seq`).
 struct CallAudio {
     tg: u32,
+    /// Opening order; keys its [`Playout`] talk.
+    seq: u64,
     /// Ciphertext: the helper (or a later grant) said so. Its "speech" is
     /// vocoded noise — never played, never kept.
     enc: bool,
@@ -186,7 +324,6 @@ struct CallAudio {
     /// speech is only recorded, not played; unverified recordings are
     /// discarded at the end.
     clear: bool,
-    mix: VecDeque<f32>,
     wav: Option<(BufWriter<File>, PathBuf, u64, u32)>,
     voiced: u64,
 }
@@ -198,12 +335,6 @@ impl CallAudio {
         }
         // dsd-fme sends silence between frames; count speech, not padding.
         self.voiced += samples.iter().filter(|s| s.abs() > 1e-4).count() as u64;
-        for &s in samples.iter().filter(|_| self.clear) {
-            if self.mix.len() >= MIX_CAP {
-                self.mix.pop_front();
-            }
-            self.mix.push_back(s);
-        }
         if let Some((w, _, _, bytes)) = &mut self.wav {
             for &s in samples {
                 #[allow(clippy::cast_possible_truncation)]
@@ -218,7 +349,6 @@ impl CallAudio {
     /// Mark the call encrypted: drop what was queued and recorded.
     fn encrypted(&mut self) {
         self.enc = true;
-        self.mix.clear();
         self.voiced = 0;
     }
 
@@ -236,12 +366,160 @@ impl CallAudio {
     }
 }
 
+/// One call's speech waiting for `out`.
+struct Talk {
+    tg: u32,
+    buf: VecDeque<f32>,
+    /// Only a positively clear call plays — queued from its first frame,
+    /// so confirming it late doesn't clip its start.
+    clear: bool,
+    /// When its call ended (block time, s): play out what is left — and
+    /// what the helper delivers within [`LATE_S`] — then drop it.
+    ended: Option<f64>,
+    /// Past the jitter buffer.
+    primed: bool,
+}
+
+/// `out`: one talker at a time. Two talkgroups summed are
+/// unintelligible, so — like a scanner — it holds the call it plays until
+/// that has been quiet for [`HOLD_SAMPLES`] (an ended call's reply on the
+/// same talkgroup takes over at once), then moves to the oldest call
+/// with speech waiting. The others keep queueing meanwhile.
+#[derive(Default)]
+struct Playout {
+    talks: BTreeMap<u64, Talk>,
+    /// The talk playing — its `seq` and talkgroup.
+    held: Option<(u64, u32)>,
+    quiet: usize,
+}
+
+impl Playout {
+    fn open(&mut self, seq: u64, tg: u32, clear: bool) {
+        self.talks.insert(
+            seq,
+            Talk {
+                tg,
+                buf: VecDeque::new(),
+                clear,
+                ended: None,
+                primed: false,
+            },
+        );
+    }
+
+    fn push(&mut self, seq: u64, samples: &[f32]) {
+        let Some(t) = self.talks.get_mut(&seq) else {
+            return;
+        };
+        for &s in samples {
+            if t.buf.len() >= TALK_CAP {
+                t.buf.pop_front();
+            }
+            t.buf.push_back(s);
+        }
+    }
+
+    fn set_clear(&mut self, seq: u64) {
+        if let Some(t) = self.talks.get_mut(&seq) {
+            t.clear = true;
+        }
+    }
+
+    /// Ciphertext: never played.
+    fn drop_talk(&mut self, seq: u64) {
+        self.talks.remove(&seq);
+    }
+
+    fn end(&mut self, seq: u64, now_s: f64) {
+        if let Some(t) = self.talks.get_mut(&seq) {
+            t.ended.get_or_insert(now_s);
+        }
+    }
+
+    /// Everything stops (retune): nothing late is coming.
+    fn end_all(&mut self) {
+        for t in self.talks.values_mut() {
+            t.ended = Some(f64::NEG_INFINITY);
+        }
+    }
+
+    /// Forget talks with nothing left to play.
+    fn gc(&mut self, now_s: f64) {
+        self.talks.retain(|_, t| match t.ended {
+            None => true,
+            Some(at) => t.clear && (!t.buf.is_empty() || now_s - at < LATE_S),
+        });
+    }
+
+    fn play(&mut self, dst: &mut [f32]) {
+        for d in dst.iter_mut() {
+            *d = match self.next_sample() {
+                Some(v) => v,
+                // Nothing from the held talk: maybe move, and try again.
+                None if self.reselect() => self.next_sample().unwrap_or(0.0),
+                None => 0.0,
+            };
+        }
+    }
+
+    /// One sample from the held talk, if it has one to give.
+    fn next_sample(&mut self) -> Option<f32> {
+        let t = self.held.and_then(|(seq, _)| self.talks.get_mut(&seq))?;
+        if t.clear && !t.primed && (t.buf.len() >= PREBUFFER || t.ended.is_some()) {
+            t.primed = true;
+        }
+        if !t.primed {
+            return None;
+        }
+        let Some(v) = t.buf.pop_front() else {
+            // Ran dry mid-call: buffer again.
+            t.primed = t.ended.is_some();
+            return None;
+        };
+        self.quiet = 0;
+        Some(v.clamp(-1.0, 1.0))
+    }
+
+    /// Count one quiet sample; move to another talk when the held one is
+    /// done or the hold ran out. `true` = moved.
+    fn reselect(&mut self) -> bool {
+        self.quiet = self.quiet.saturating_add(1);
+        let held_tg = self.held.map(|(_, tg)| tg);
+        let gone = self.held.is_none_or(|(seq, _)| {
+            self.talks
+                .get(&seq)
+                .is_none_or(|t| t.ended.is_some() && t.buf.is_empty())
+        });
+        if !gone && self.quiet < HOLD_SAMPLES {
+            return false;
+        }
+        let ready = self
+            .talks
+            .iter()
+            .filter(|(&seq, t)| t.clear && !t.buf.is_empty() && Some(seq) != self.held.map(|h| h.0))
+            .map(|(&seq, t)| (seq, t.tg));
+        let Some(next) = pick_talker(self.held, ready) else {
+            return false;
+        };
+        // Within the hold only the same talkgroup's reply takes over.
+        if self.quiet >= HOLD_SAMPLES || self.held.is_none() || Some(next.1) == held_tg {
+            self.held = Some(next);
+            self.quiet = 0;
+            return true;
+        }
+        false
+    }
+}
+
 /// One voice carrier: its DDC, its helper, and the call on each slot.
 struct Carrier {
     freq_hz: f64,
     ddc: Ddc,
     worker: Worker,
     calls: [Option<CallAudio>; 2],
+    /// Each slot's last call (`seq`) and when it ended — speech the
+    /// helper delivers after that still goes to its talk.
+    last: [Option<(u64, f64)>; 2],
     idle_since: Option<f64>,
     disc: Vec<f32>,
     dropped: u64,
@@ -294,6 +572,11 @@ pub struct P25Trunk {
     params: P25TrunkParams,
     /// The input stream's centre (the LO), Hz; 0 until the first call.
     lo_hz: f64,
+    /// The radio's frequency error at `cc_hz`, Hz, tracked off the
+    /// control channel (its discriminator mean); every carrier is tuned
+    /// with it scaled to its own frequency, so a call's first frames
+    /// decode as well as its last. An RSPdx reads ≈ +0.76 ppm here.
+    afc_hz: f64,
     /// Talkgroups seen encrypted — their later calls are skipped.
     enc_tgs: std::collections::BTreeSet<u32>,
     cc: Ddc,
@@ -306,6 +589,9 @@ pub struct P25Trunk {
     stats: Stats,
     /// The voice verdict of the call `end_call` just closed.
     last_verdict: Option<&'static str>,
+    /// Calls opened so far (each call's `seq`).
+    call_seq: u64,
+    playout: Playout,
 }
 
 /// Carrier key: the frequency to the Hz.
@@ -319,11 +605,12 @@ impl P25Trunk {
     pub fn new(params: P25TrunkParams) -> Result<Self> {
         // The LO is unknown until the stream's first call; `retune` aims
         // the DDC once it is.
-        let cc = Ddc::new(params.input_rate_hz, 0.0)?;
+        let cc = Ddc::with_detector(params.input_rate_hz, 0.0, CC_DETECTOR)?;
         let dec = P25ControlDecoder::new(cc.out_rate_hz(), false);
         Ok(Self {
             params,
             lo_hz: 0.0,
+            afc_hz: 0.0,
             enc_tgs: std::collections::BTreeSet::new(),
             cc,
             dec,
@@ -334,6 +621,8 @@ impl P25Trunk {
             owed: 0.0,
             stats: Stats::default(),
             last_verdict: None,
+            call_seq: 0,
+            playout: Playout::default(),
         })
     }
 
@@ -354,9 +643,45 @@ impl P25Trunk {
     /// Re-aim the control channel at `cc_hz` for the current LO; voice
     /// carriers placed against an old LO are dropped.
     fn retune(&mut self) {
-        self.cc
-            .set_shift(self.params.input_rate_hz, self.params.cc_hz - self.lo_hz);
+        self.cc.set_shift(
+            self.params.input_rate_hz,
+            self.params.cc_hz - self.lo_hz + self.afc_hz,
+        );
         self.carriers.clear();
+        self.playout.end_all();
+    }
+
+    /// The frequency error at `freq_hz` (a crystal error scales with
+    /// frequency).
+    fn error_at(&self, freq_hz: f64) -> f64 {
+        if self.params.cc_hz > 0.0 {
+            self.afc_hz * freq_hz / self.params.cc_hz
+        } else {
+            0.0
+        }
+    }
+
+    /// Fold the control channel's discriminator mean into the AFC and
+    /// re-aim every DDC with it.
+    fn track_afc(&mut self) {
+        if self.disc.is_empty() || self.lo_hz <= 0.0 {
+            return;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let n = self.disc.len() as f64;
+        let mean = self.disc.iter().map(|&v| f64::from(v)).sum::<f64>() / n;
+        let gain = (n / (self.cc.out_rate_hz() * AFC_TAU_S)).min(1.0);
+        self.afc_hz =
+            (self.afc_hz + gain * mean * FULL_SCALE_DEV_HZ).clamp(-AFC_MAX_HZ, AFC_MAX_HZ);
+        let rate = self.params.input_rate_hz;
+        self.cc
+            .set_shift(rate, self.params.cc_hz - self.lo_hz + self.afc_hz);
+        let lo = self.lo_hz;
+        let (afc, cc_hz) = (self.afc_hz, self.params.cc_hz);
+        for c in self.carriers.values_mut() {
+            c.ddc
+                .set_shift(rate, c.freq_hz - lo + afc * c.freq_hz / cc_hz);
+        }
     }
 
     fn now_s(&self) -> f64 {
@@ -417,7 +742,17 @@ impl P25Trunk {
                 (Some(_), None) => Worker::spawn_split(&helper, "-f2", "-ma"),
                 (None, _) => Worker::spawn(&helper, "-f1", "-ma"),
             };
-            let Ok(ddc) = Ddc::new(self.params.input_rate_hz, shift) else {
+            // A slotted grant is a Phase II (6000 Bd) carrier.
+            let det = Detector::Differential {
+                symbol_rate_hz: if e.slot.is_some() {
+                    P2_SYMBOL_RATE
+                } else {
+                    P1_SYMBOL_RATE
+                },
+            };
+            let Ok(ddc) =
+                Ddc::with_detector(self.params.input_rate_hz, shift + self.error_at(freq), det)
+            else {
                 return;
             };
             self.stats.carriers_opened += 1;
@@ -428,6 +763,7 @@ impl P25Trunk {
                     ddc,
                     worker,
                     calls: [None, None],
+                    last: [None, None],
                     idle_since: None,
                     disc: Vec::new(),
                     dropped: 0,
@@ -436,18 +772,23 @@ impl P25Trunk {
         }
         let slot = usize::from(e.slot.unwrap_or(0).min(1));
         let wav = self.open_wav(tg);
+        self.call_seq += 1;
+        let seq = self.call_seq;
         let Some(c) = self.carriers.get_mut(&k) else {
             return;
         };
         c.idle_since = None;
         if let Some(mut old) = c.calls[slot].take() {
             old.finish();
+            self.playout
+                .end(old.seq, self.samples as f64 / self.params.input_rate_hz);
         }
+        self.playout.open(seq, tg, e.enc == Some(false));
         c.calls[slot] = Some(CallAudio {
             tg,
+            seq,
             enc: false,
             clear: e.enc == Some(false),
-            mix: VecDeque::new(),
             wav,
             voiced: 0,
         });
@@ -485,6 +826,13 @@ impl P25Trunk {
             Some(false) => a.clear = true,
             None => {}
         }
+        if a.enc {
+            self.playout.drop_talk(a.seq);
+        } else if a.clear {
+            self.playout.set_clear(a.seq);
+        }
+        self.playout.end(a.seq, now);
+        c.last[slot] = Some((a.seq, now));
         let verdict = if a.enc {
             "encrypted"
         } else if a.clear {
@@ -553,6 +901,11 @@ impl P25Trunk {
                 self.stats.voice_samples += speech.len() as u64;
                 if let Some(a) = &mut c.calls[i] {
                     a.push(&speech);
+                    if !a.enc {
+                        self.playout.push(a.seq, &speech);
+                    }
+                } else if let Some((seq, _)) = c.last[i].filter(|(_, t)| now - t < LATE_S) {
+                    self.playout.push(seq, &speech);
                 }
             }
             let evs: Vec<String> = c
@@ -583,10 +936,12 @@ impl P25Trunk {
                             }
                             if enc && !a.enc {
                                 a.encrypted();
+                                self.playout.drop_talk(a.seq);
                                 newly_enc.push(a.tg);
                                 self.stats.dropped_enc += 1;
                             } else if !enc && voice {
                                 a.clear = true;
+                                self.playout.set_clear(a.seq);
                             }
                         }
                     }
@@ -659,7 +1014,7 @@ impl Block for P25Trunk {
                     ai_notes: "Off = control channel only (calls as metadata).",
                 },
             ],
-            ai_notes: "Trunk follower: P25 Phase 1 control channel (native) + voice on every clear grant inside the window (dsd-fme per carrier; Phase II slots routed to their calls). Emits `ui:trunk` records (system / iden / site / call / end — `end` carries `voiced_s` and the WAV `path`), dsd-fme call / voice records tagged `carrier_hz`, and mixed 8 kHz speech on `out`.",
+            ai_notes: "Trunk follower: P25 Phase 1 control channel (native) + voice on every clear grant inside the window (dsd-fme per carrier; Phase II slots routed to their calls). Emits `ui:trunk` records (system / iden / site / call / end — `end` carries `voiced_s` and the WAV `path`), dsd-fme call / voice records tagged `carrier_hz`, and 8 kHz speech on `out` — one talker at a time (held until 1.5 s quiet, the same talkgroup's reply first). Health: `afc_hz` / `afc_ppm` (radio frequency error learnt off the control channel), `tsbk_bad_cum` vs `tsbk_ok_cum` (control-channel quality).",
         }
     }
 
@@ -667,7 +1022,11 @@ impl Block for P25Trunk {
         if let Some(rate) = ctx.input_rate("in") {
             if rate > 0.0 && (rate - self.params.input_rate_hz).abs() > 1.0 {
                 self.params.input_rate_hz = rate;
-                self.cc = Ddc::new(rate, self.params.cc_hz - self.lo_hz)?;
+                self.cc = Ddc::with_detector(
+                    rate,
+                    self.params.cc_hz - self.lo_hz + self.afc_hz,
+                    CC_DETECTOR,
+                )?;
                 self.dec = P25ControlDecoder::new(self.cc.out_rate_hz(), false);
             }
         }
@@ -679,9 +1038,14 @@ impl Block for P25Trunk {
         if let Some(rate) = ctx.input_rate("in") {
             if rate > 0.0 && (rate - self.params.input_rate_hz).abs() > 1.0 {
                 self.params.input_rate_hz = rate;
-                self.cc = Ddc::new(rate, self.params.cc_hz - self.lo_hz)?;
+                self.cc = Ddc::with_detector(
+                    rate,
+                    self.params.cc_hz - self.lo_hz + self.afc_hz,
+                    CC_DETECTOR,
+                )?;
                 self.dec = P25ControlDecoder::new(self.cc.out_rate_hz(), false);
                 self.carriers.clear();
+                self.playout.end_all();
             }
         }
         self.take_centre(ctx);
@@ -712,6 +1076,7 @@ impl Block for P25Trunk {
                     self.params.voice = *b;
                     if !b {
                         self.carriers.clear();
+                        self.playout.end_all();
                     }
                 }
                 ("record_dir", Value::String(s)) => self.params.record_dir.clone_from(s),
@@ -742,6 +1107,7 @@ impl Block for P25Trunk {
             Some(src) => {
                 self.disc.clear();
                 self.cc.push(src, &mut self.disc);
+                self.track_afc();
                 let evs = self.dec.push(&self.disc);
                 for e in evs {
                     self.handle(e);
@@ -777,15 +1143,8 @@ impl Block for P25Trunk {
             {
                 self.owed -= n as f64;
             }
-            for d in &mut dst[..n] {
-                let mut s = 0.0;
-                for c in self.carriers.values_mut() {
-                    for a in c.calls.iter_mut().flatten() {
-                        s += a.mix.pop_front().unwrap_or(0.0);
-                    }
-                }
-                *d = s.clamp(-1.0, 1.0);
-            }
+            self.playout.gc(self.now_s());
+            self.playout.play(&mut dst[..n]);
             w.produced[j] = n;
         }
         drain_events_port(io, &mut self.events_out, &mut w);
@@ -804,6 +1163,8 @@ impl Block for P25Trunk {
             "lo_hz": self.lo_hz,
             "cc_hz": self.params.cc_hz,
             "cc_offset_hz": self.params.cc_hz - self.lo_hz,
+            "afc_hz": (self.afc_hz * 10.0).round() / 10.0,
+            "afc_ppm": if self.params.cc_hz > 0.0 { (self.afc_hz / self.params.cc_hz * 1e8).round() / 100.0 } else { 0.0 },
             "syncs_cum": f.syncs,
             "tsbk_ok_cum": f.tsbk_ok,
             "tsbk_bad_cum": f.tsbk_bad,
@@ -908,5 +1269,218 @@ mod tests {
         #[allow(clippy::cast_precision_loss)]
         let mean = tail.iter().sum::<f32>() / tail.len() as f32;
         assert!((mean - 0.2).abs() < 0.01, "mean {mean}");
+    }
+
+    /// Unit phasor at `ph` radians.
+    fn phasor(ph: f64) -> Complex<f32> {
+        #[allow(clippy::cast_possible_truncation)]
+        Complex::new(ph.cos() as f32, ph.sin() as f32)
+    }
+
+    #[test]
+    fn dqpsk_detector_reads_symbol_phase_steps_as_four_clean_levels() {
+        // H-DQPSK at 6000 sym/s, RRC-shaped at 48 kHz, held up to 9.6 MS/s:
+        // sampled at the best phase, the detector's output sits on the
+        // four levels ±π/4 → ±0.15 and ±3π/4 → ±0.45 (×5 kHz full scale).
+        use std::f64::consts::FRAC_PI_4;
+        let fs = 9_600_000.0;
+        let steps = [FRAC_PI_4, 3.0 * FRAC_PI_4, -FRAC_PI_4, -3.0 * FRAC_PI_4];
+        let mut seed = 0x2545_f491_u32;
+        let mut ph = 0.0;
+        let mut syms = Vec::new();
+        for _ in 0..1_500 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            ph += steps[(seed % 4) as usize];
+            syms.push(ph);
+        }
+        let h = rrc_taps(8, RRC_ALPHA, RRC_SPAN);
+        let up: Vec<Complex<f32>> = syms
+            .iter()
+            .flat_map(|&p| {
+                std::iter::once(phasor(p)).chain(std::iter::repeat_n(Complex::default(), 7))
+            })
+            .collect();
+        let shaped: Vec<Complex<f32>> = (0..up.len())
+            .map(|n| {
+                h.iter()
+                    .enumerate()
+                    .filter(|(k, _)| *k <= n)
+                    .map(|(k, &t)| up[n - k] * t * 8.0)
+                    .sum()
+            })
+            .collect();
+        let src: Vec<Complex<f32>> = shaped
+            .iter()
+            .flat_map(|&v| std::iter::repeat_n(v, 200))
+            .collect();
+        let mut d = Ddc::with_detector(
+            fs,
+            0.0,
+            Detector::Differential {
+                symbol_rate_hz: P2_SYMBOL_RATE,
+            },
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        d.push(&src, &mut out);
+        // Best sampling phase: the one whose samples sit nearest a level.
+        let levels = [0.15_f32, 0.45, -0.15, -0.45];
+        let err = |v: f32| {
+            levels
+                .iter()
+                .map(|l| (v - l).abs())
+                .fold(f32::MAX, f32::min)
+        };
+        let worst = (0..8)
+            .map(|phase| {
+                out[400 + phase..out.len() - 400]
+                    .iter()
+                    .step_by(8)
+                    .map(|&v| err(v))
+                    .fold(0.0_f32, f32::max)
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(worst < 0.05, "worst distance from a level {worst}");
+    }
+
+    #[test]
+    fn afc_learns_the_radio_error_off_the_control_channel() {
+        // The control channel arrives 600 Hz high (a crystal error): the
+        // AFC converges on it and voice carriers inherit it, scaled.
+        let fs = 480_000.0;
+        let lo = 772_000_000.0;
+        let cc = 772_100_000.0;
+        let mut t = P25Trunk::new(P25TrunkParams {
+            input_rate_hz: fs,
+            cc_hz: cc,
+            ..P25TrunkParams::default()
+        })
+        .unwrap();
+        t.lo_hz = lo;
+        t.retune();
+        let f = cc - lo + 600.0;
+        let n = (fs * 12.0) as usize;
+        let src: Vec<Complex<f32>> = (0..n)
+            .map(|i| {
+                #[allow(clippy::cast_precision_loss)]
+                phasor(std::f64::consts::TAU * f * i as f64 / fs)
+            })
+            .collect();
+        for chunk in src.chunks(4_800) {
+            t.disc.clear();
+            t.cc.push(chunk, &mut t.disc);
+            t.track_afc();
+        }
+        assert!((t.afc_hz - 600.0).abs() < 10.0, "afc {}", t.afc_hz);
+        assert!((t.error_at(770_000_000.0) - 600.0 * 770.0 / 772.1).abs() < 10.0);
+    }
+
+    #[test]
+    fn out_moves_to_the_held_talkgroups_reply_before_an_older_call() {
+        let waiting = [(3, 2451), (5, 4777), (7, 2801)];
+        assert_eq!(pick_talker(None, waiting.into_iter()), Some((3, 2451)));
+        assert_eq!(
+            pick_talker(Some((2, 4777)), waiting.into_iter()),
+            Some((5, 4777))
+        );
+        assert_eq!(
+            pick_talker(Some((2, 1)), waiting.into_iter()),
+            Some((3, 2451))
+        );
+        assert_eq!(pick_talker(Some((2, 1)), std::iter::empty()), None);
+    }
+
+    /// `n` samples of `out`, as (non-silent count, first non-silent value).
+    fn take(p: &mut Playout, n: usize) -> Vec<f32> {
+        let mut v = vec![0.0; n];
+        p.play(&mut v);
+        v
+    }
+
+    #[test]
+    fn playout_waits_for_its_jitter_buffer_then_plays_through() {
+        let mut p = Playout::default();
+        p.open(1, 2451, true);
+        p.push(1, &[0.5; 1_000]);
+        assert!(
+            take(&mut p, 500).iter().all(|&v| v == 0.0),
+            "under the prebuffer: silent"
+        );
+        p.push(1, &[0.5; PREBUFFER]);
+        let out = take(&mut p, 3_000);
+        assert!(out.iter().filter(|&&v| v != 0.0).count() >= 3_000 - 1);
+    }
+
+    #[test]
+    fn playout_holds_a_talker_and_hands_over_to_its_reply_first() {
+        let mut p = Playout::default();
+        p.open(1, 100, true);
+        p.push(1, &[0.1; PREBUFFER]);
+        p.open(2, 200, true);
+        p.push(2, &[0.2; PREBUFFER]);
+        let out = take(&mut p, PREBUFFER);
+        assert!(
+            out.iter().all(|&v| (v - 0.1).abs() < 1e-6),
+            "oldest first, alone"
+        );
+        // Talk 1 ends; talkgroup 100's reply (talk 3) beats the waiting 200.
+        p.end(1, 0.0);
+        p.open(3, 100, true);
+        p.push(3, &[0.3; PREBUFFER]);
+        let out = take(&mut p, 100);
+        assert!(
+            out.iter().skip(1).all(|&v| (v - 0.3).abs() < 1e-6),
+            "{:?}",
+            &out[..4]
+        );
+        // Once 100 has been quiet for the hold, 200 gets its turn.
+        p.end(3, 0.0);
+        let out = take(&mut p, PREBUFFER + HOLD_SAMPLES + 10);
+        assert!(out.iter().any(|&v| (v - 0.2).abs() < 1e-6));
+        assert!(
+            out[PREBUFFER - 100..PREBUFFER - 100 + HOLD_SAMPLES - 1]
+                .iter()
+                .all(|&v| v == 0.0),
+            "held quiet first"
+        );
+    }
+
+    #[test]
+    fn playout_plays_a_late_confirmed_call_from_its_start_and_drops_ciphertext() {
+        let mut p = Playout::default();
+        p.open(1, 100, false);
+        p.push(1, &[0.4; PREBUFFER]);
+        assert!(
+            take(&mut p, 100).iter().all(|&v| v == 0.0),
+            "unverified: silent"
+        );
+        p.set_clear(1);
+        assert_eq!(take(&mut p, 2)[1], 0.4);
+        p.open(2, 200, false);
+        p.push(2, &[0.9; PREBUFFER]);
+        p.drop_talk(2);
+        p.end(1, 0.0);
+        let out = take(&mut p, PREBUFFER + HOLD_SAMPLES + 100);
+        assert!(out.iter().all(|&v| v != 0.9));
+    }
+
+    #[test]
+    fn playout_keeps_an_ended_talk_for_the_helpers_late_speech() {
+        let mut p = Playout::default();
+        p.open(1, 100, true);
+        p.end(1, 10.0);
+        p.gc(10.5);
+        p.push(1, &[0.6; 800]);
+        assert_eq!(
+            take(&mut p, 2)[1],
+            0.6,
+            "ended → plays without the prebuffer"
+        );
+        p.gc(12.0);
+        take(&mut p, 1_000);
+        p.gc(12.0);
+        assert!(p.talks.is_empty());
     }
 }
