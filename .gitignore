@@ -109,3 +109,5 @@ blocks/native/sherpa/vendor/sherpa-onnx/build-wasm-simd-asr/
 /samples/calls/
 # Per-mode proof IQ: kept out of git until the storage decision (LFS / assets repo)
 tests/modes/**/*.cf32
+tests/modes/**/*.wav
+tests/modes/wefax/chart-*[0-9].png

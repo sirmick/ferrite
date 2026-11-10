@@ -275,7 +275,13 @@ pub(crate) fn decoder_verdict(id: &str, h: &Value, secs: f64) -> Option<String> 
                 // fldigi turns noise and off-tune signals into confident
                 // random letters, and headless AFC can't search for the
                 // carrier — so the count alone proves nothing.
-                format!("{id}: {chars} characters{level} — read the text: noise and off-tune signals decode as random letters too. Headless AFC can't search, so the signal must sit on the {rx:.0} Hz audio tone (`listen --carrier <RF centre>`)")
+                // rx 0 = "fldigi's default carrier" (FldigiAuto), not 0 Hz.
+                let tone = if rx > 0.0 {
+                    format!("the {rx:.0} Hz audio tone")
+                } else {
+                    "the decoder's carrier".to_string()
+                };
+                format!("{id}: {chars} characters{level} — read the text: noise and off-tune signals decode as random letters too. Headless AFC can't search, so the signal must sit on {tone} (`listen --carrier <RF centre>`)")
             }
         }
         "EasDemod" => {
