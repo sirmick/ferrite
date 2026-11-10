@@ -44,7 +44,8 @@
     <span>
       <span class="rounded-sm bg-sky-900/50 px-1 font-mono text-sky-300">{modeLabel}</span>
       <span class="ml-2 text-[color:var(--color-muted)]">
-        {ft8.decodes.length} decodes · {ft8.stations.length} mapped
+        {ft8.decodes.length} decodes · {ft8.stations.length - ft8.heardOf} heard · {ft8.heardOf}
+        heard-of
       </span>
     </span>
     <span class="flex items-center gap-2">
@@ -68,7 +69,28 @@
     </span>
   </header>
 
-  <div class="min-h-0 flex-1">
+  <div class="relative min-h-0 flex-1">
+    <!-- What the marks mean: heard directly vs only known as the other
+         end of a QSO (placed by callsign prefix, approximate). -->
+    <div
+      class="pointer-events-none absolute bottom-2 left-2 z-10 flex flex-col gap-0.5 rounded bg-slate-950/80 px-2 py-1 text-[10px] text-slate-300"
+    >
+      <span><span class="mr-1 inline-block h-2 w-2 rounded-full bg-sky-400"></span>heard</span>
+      <span
+        ><span class="mr-1 inline-block h-2 w-2 rounded-full border border-amber-400"
+        ></span>heard-of (prefix, approx.)</span
+      >
+      <span><span class="mr-1 inline-block h-0.5 w-3 bg-blue-500 align-middle"></span>our path</span
+      >
+      <span
+        ><span class="mr-1 inline-block h-0.5 w-3 bg-emerald-400 align-middle"></span>QSO, both
+        heard</span
+      >
+      <span
+        ><span class="mr-1 inline-block w-3 border-t border-dashed border-amber-400 align-middle"
+        ></span>QSO with someone we didn't hear</span
+      >
+    </div>
     <StationMap
       stations={mapStations}
       links={ft8.links}

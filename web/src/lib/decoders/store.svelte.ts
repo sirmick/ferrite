@@ -26,6 +26,9 @@ export interface DecoderRecord {
   at_ms: number;
   key?: string;
   data: unknown;
+  /** Where the radio was listening when the server folded this decode
+   *  (decode kinds only). */
+  ctx?: { listen_hz?: number; lo_hz?: number; preset?: string };
 }
 
 /** Per-kind state: `recent` append log + `current` keyed table. */

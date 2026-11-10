@@ -28,6 +28,12 @@
 
   let columns = $derived([
     { key: 'utc' as const, label: 'UTC', numeric: true, format: (d: FtDecode) => hms(d.utc) },
+    // Mode + band it was heard on — short, so it fits the side pane.
+    {
+      key: 'band' as const,
+      label: 'Mode',
+      format: (d: FtDecode) => `${d.t.toUpperCase()}${d.band ? ` ${d.band}` : ''}`,
+    },
     { key: 'snr' as const, label: 'dB', numeric: true, format: snr },
     {
       key: 'dt' as const,

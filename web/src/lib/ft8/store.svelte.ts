@@ -13,6 +13,7 @@
 
 import { decoders, type DecoderRecord } from '$lib/decoders/store.svelte';
 import { gridToLatLon, type LatLon } from '$lib/geo/maidenhead';
+import { locateCall } from '$lib/geo/callsign';
 
 export type FtMode = 'ft8' | 'ft4' | 'wspr';
 
@@ -29,6 +30,8 @@ export interface FtDecode {
   msg: string;
   pwr: number | null;
   drift: number | null;
+  /** Amateur band the radio was on (`20m`), '' when unknown. */
+  band: string;
 }
 
 export interface MapStation {
@@ -36,13 +39,42 @@ export interface MapStation {
   call: string;
   lat: number;
   lon: number;
-  kind: 'station';
+  /** `station` — heard directly; `heardof` — only seen as the other end
+   *  of a QSO we heard (placed by callsign prefix, approximate). */
+  kind: 'station' | 'heardof';
 }
 export interface MapLink {
   id: string;
   from: [number, number];
   to: [number, number];
+  /** `path` QTH → heard station; `qso` between two heard stations;
+   *  `qso-unheard` from a heard station to a partner we didn't hear. */
+  kind: 'path' | 'qso' | 'qso-unheard';
 }
+
+/** Ham band for an RF frequency, '' outside them. */
+export function bandOf(hz: number | undefined): string {
+  if (!hz) return '';
+  const m = hz / 1e6;
+  const bands: Array<[number, number, string]> = [
+    [1.8, 2.0, '160m'],
+    [3.5, 4.0, '80m'],
+    [5.3, 5.41, '60m'],
+    [7.0, 7.3, '40m'],
+    [10.1, 10.15, '30m'],
+    [14.0, 14.35, '20m'],
+    [18.068, 18.168, '17m'],
+    [21.0, 21.45, '15m'],
+    [24.89, 24.99, '12m'],
+    [28.0, 29.7, '10m'],
+    [50.0, 54.0, '6m'],
+    [144.0, 148.0, '2m'],
+  ];
+  return bands.find(([lo, hi]) => m >= lo && m <= hi)?.[2] ?? '';
+}
+
+/** How far back (s, by the newest decode's UTC) QSO lines are drawn. */
+const QSO_WINDOW_S = 30 * 60;
 
 const MAX_DECODES = 1500;
 
@@ -67,6 +99,7 @@ function toDecode(r: DecoderRecord): FtDecode | null {
     msg: typeof o.msg === 'string' ? o.msg : '',
     pwr: typeof o.pwr === 'number' ? o.pwr : null,
     drift: typeof o.drift === 'number' ? o.drift : null,
+    band: bandOf(r.ctx?.listen_hz),
   };
 }
 
@@ -79,17 +112,75 @@ const decodesD = $derived.by<FtDecode[]>(() => {
   return rows.length > MAX_DECODES ? rows.slice(rows.length - MAX_DECODES) : rows;
 });
 
-// One marker per callsign, from the best locator seen for it in the log.
-const stationsD = $derived.by<MapStation[]>(() => {
+// Callsigns we decoded ourselves (the sender of some decode).
+const heardD = $derived(new Set(decodesD.map((d) => d.de).filter(Boolean)));
+
+// Best position per heard callsign: its own grid when it sent one, else
+// its callsign prefix (approximate).
+const heardPosD = $derived.by<Map<string, LatLon>>(() => {
   const grids = new Map<string, string>();
   for (const d of decodesD) if (d.de && d.grid) grids.set(d.de, d.grid);
-  const out = new Map<string, MapStation>();
-  for (const d of decodesD) {
-    const grid = d.grid ?? grids.get(d.de);
-    if (!d.de || !grid) continue;
-    const p = gridToLatLon(grid);
-    if (!p) continue;
-    out.set(d.de, { id: d.de, call: d.de, lat: p.lat, lon: p.lon, kind: 'station' });
+  const out = new Map<string, LatLon>();
+  for (const call of heardD) {
+    const g = grids.get(call);
+    const p = (g && gridToLatLon(g)) || locateCall(call);
+    if (p) out.set(call, p);
+  }
+  return out;
+});
+
+// Recent decodes (QSO lines are only drawn for the last half hour).
+const recentD = $derived.by<FtDecode[]>(() => {
+  const newest = decodesD.at(-1)?.utc ?? 0;
+  return decodesD.filter((d) => newest - d.utc <= QSO_WINDOW_S);
+});
+
+// Partners we only know of: the `dx` of a recent decode we never heard.
+const heardOfD = $derived.by<Map<string, LatLon>>(() => {
+  const out = new Map<string, LatLon>();
+  for (const d of recentD) {
+    if (!d.dx || heardD.has(d.dx) || out.has(d.dx)) continue;
+    const p = locateCall(d.dx);
+    if (p) out.set(d.dx, p);
+  }
+  return out;
+});
+
+const stationsD = $derived.by<MapStation[]>(() => [
+  ...[...heardPosD].map(([call, p]) => ({
+    id: call,
+    call,
+    lat: p.lat,
+    lon: p.lon,
+    kind: 'station' as const,
+  })),
+  ...[...heardOfD].map(([call, p]) => ({
+    id: call,
+    call,
+    lat: p.lat,
+    lon: p.lon,
+    kind: 'heardof' as const,
+  })),
+]);
+
+// QSO lines: each heard station → the partner it was working, recent
+// decodes only, one line per pair.
+const qsoLinksD = $derived.by<MapLink[]>(() => {
+  const out = new Map<string, MapLink>();
+  for (const d of recentD) {
+    if (!d.de || !d.dx) continue;
+    const a = heardPosD.get(d.de);
+    const heard = heardD.has(d.dx);
+    const b = heard ? heardPosD.get(d.dx) : heardOfD.get(d.dx);
+    if (!a || !b) continue;
+    const key = [d.de, d.dx].sort().join('~');
+    if (out.has(key)) continue;
+    out.set(key, {
+      id: `qso:${key}`,
+      from: [a.lon, a.lat],
+      to: [b.lon, b.lat],
+      kind: heard ? 'qso' : 'qso-unheard',
+    });
   }
   return [...out.values()];
 });
@@ -122,14 +213,20 @@ export const ft8 = {
   get stations(): MapStation[] {
     return stationsD;
   },
+  get heardOf(): number {
+    return heardOfD.size;
+  },
   get links(): MapLink[] {
     const h = this.home;
-    if (!h) return [];
-    return stationsD.map((s) => ({
-      id: `${h.call}-${s.id}`,
-      from: [h.lon, h.lat] as [number, number],
-      to: [s.lon, s.lat] as [number, number],
-    }));
+    const paths: MapLink[] = h
+      ? [...heardPosD].map(([call, p]) => ({
+          id: `${h.call}-${call}`,
+          from: [h.lon, h.lat] as [number, number],
+          to: [p.lon, p.lat] as [number, number],
+          kind: 'path' as const,
+        }))
+      : [];
+    return [...paths, ...qsoLinksD];
   },
 
   attach(_client?: unknown, _streamId?: unknown): void {},
