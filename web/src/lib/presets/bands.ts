@@ -18,6 +18,9 @@ export interface BandEntry {
   /** Decorative chip text. Selecting a band does NOT swap the demod
    *  chain — pick that from the Signal Catalog. */
   mode?: string;
+  /** A trunked-system directory site (`TRUNK` entries built at runtime
+   *  from `/api/trunk/systems`): `+RX` follows it. */
+  trunk?: { system: string; site: string };
 }
 
 export interface BandGroup {

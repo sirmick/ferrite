@@ -78,10 +78,14 @@ struct SitePlan {
 
 fn plan_site(query: &str, sid: Option<&str>) -> Result<SitePlan, String> {
     let dir = crate::trs::directory().ok_or("no trunked-system directory is loaded")?;
-    let hits: Vec<_> = dir
+    let mut hits: Vec<_> = dir
         .find_sites(sid, query)
         .filter(|(_, s)| s.control_channels().next().is_some())
         .collect();
+    // An exact name beats the sites it is a substring of.
+    if hits.iter().any(|(_, s)| s.name.eq_ignore_ascii_case(query)) {
+        hits.retain(|(_, s)| s.name.eq_ignore_ascii_case(query));
+    }
     let (sys, site) = match hits.as_slice() {
         [one] => *one,
         [] => {
@@ -102,10 +106,14 @@ fn plan_site(query: &str, sid: Option<&str>) -> Result<SitePlan, String> {
             ));
         }
     };
+    Ok(plan_for(sys, site))
+}
+
+fn plan_for(sys: &crate::trs::System, site: &crate::trs::Site) -> SitePlan {
     let freqs: Vec<f64> = site.freqs.iter().map(|(f, _)| *f).collect();
     let ccs: Vec<f64> = site.control_channels().collect();
     let center_hz = plan_window(&freqs, &ccs, USABLE_HALF_HZ);
-    Ok(SitePlan {
+    SitePlan {
         sid: sys.sid.clone(),
         name: site.name.clone(),
         ccs: ccs
@@ -113,7 +121,7 @@ fn plan_site(query: &str, sid: Option<&str>) -> Result<SitePlan, String> {
             .filter(|f| (f - center_hz).abs() <= USABLE_HALF_HZ)
             .collect(),
         center_hz,
-    })
+    }
 }
 
 /// The window centre (on a 50 kHz grid, clear of the 6.25 kHz channel
@@ -202,6 +210,10 @@ pub async fn post_trunk(
             plan_site(q, req.system.as_deref())
                 .map_err(|m| AppError::bad_request("TRUNK_SITE", m))?,
         ),
+        // A bare control channel the directory knows plans its own window.
+        None if req.cc_hz > 0.0 && req.center_hz.is_none() => crate::trs::directory()
+            .and_then(|d| d.by_cc(req.cc_hz))
+            .map(|(sys, site)| plan_for(sys, site)),
         None => None,
     };
     let center = req

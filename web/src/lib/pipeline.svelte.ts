@@ -33,6 +33,7 @@ import {
 import { fetchUiSinks, type UiSink } from '$lib/api/uiSinks';
 import { fetchPipelineBlocks, patchBlockParams, type PipelineBlock } from '$lib/api/pipelineBlocks';
 import { fetchPresets, loadPreset, returnPreset, type PresetEntry } from '$lib/api/presets';
+import { followSite } from '$lib/api/trunk';
 import { DEFAULT_PROFILE, fetchProfile, patchProfile, type Profile } from '$lib/api/profile';
 import { replaceState } from '$app/navigation';
 import { fetchSourceCapabilities, type SourceCapabilitiesResponse } from '$lib/api/sourceCaps';
@@ -623,6 +624,19 @@ class PipelineStore {
    *  outside that range, we fall back to the new preset's chan
    *  hint so the user lands at the preset's intended starting
    *  position rather than at a clipped edge. */
+  /** Follow a trunked-system directory site — like loading the
+   *  `trunk-p25` preset, onto that site's control channels and window. */
+  async followTrunkSite(site: string, system: string): Promise<boolean> {
+    const ok = await this.withBusy(async () => {
+      await followSite(site, system);
+      this.flowgraph = await fetchFlowgraph();
+      await this.refreshComposed();
+      clientControls.set('client.workspace.mainPane', 'wide');
+      return true;
+    }, `follow ${site}`);
+    return ok === true;
+  }
+
   async loadPreset(name: string): Promise<ReconfigureResponse | null> {
     return this.withBusy(async () => {
       const oldVfo = this.currentVfoOffset();
