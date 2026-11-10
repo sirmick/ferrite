@@ -25,7 +25,7 @@
   import IconPlayerStop from '@tabler/icons-svelte-runes/icons/player-stop';
   import IconCamera from '@tabler/icons-svelte-runes/icons/camera';
   import IconAntenna from '@tabler/icons-svelte-runes/icons/antenna';
-  import IconTopology from '@tabler/icons-svelte-runes/icons/topology-star-3';
+  import IconSchema from '@tabler/icons-svelte-runes/icons/schema';
   import IconRadio from '@tabler/icons-svelte-runes/icons/radio';
   import IconChartArea from '@tabler/icons-svelte-runes/icons/chart-area-line';
   import IconWaveSine from '@tabler/icons-svelte-runes/icons/wave-sine';
@@ -361,7 +361,7 @@
       aria-label="Flowgraph"
       onclick={() => (showFlowgraph = true)}
     >
-      <IconTopology size={15} stroke={1.75} />
+      <IconSchema size={15} stroke={1.75} />
     </button>
   </div>
 </div>
