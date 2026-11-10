@@ -64,6 +64,10 @@ mod error;
 #[allow(dead_code)]
 mod app_state;
 
+#[path = "../src/images.rs"]
+#[allow(dead_code)]
+mod images;
+
 #[path = "../src/device.rs"]
 #[allow(dead_code)]
 mod device;
@@ -83,6 +87,10 @@ mod station;
 #[path = "../src/routes.rs"]
 #[allow(dead_code, clippy::unused_async)]
 mod routes;
+
+#[path = "../src/radio_memory.rs"]
+#[allow(dead_code)]
+mod radio_memory;
 
 fn record_preset(wav_path: &std::path::Path) -> FlowgraphDoc {
     // Mirrors flowgraphs/fm-audio-record.json but lets the caller pin

@@ -1,0 +1,173 @@
+{
+ "center_hz": 929614000.0,
+ "decodes": {
+  "by_kind": {
+   "pager": 12
+  },
+  "count": 12,
+  "records": [
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 8147787,
+     "format": "binary",
+     "message": "<redacted 98 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 144 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 8146064,
+     "format": "binary",
+     "message": "<redacted 449 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 495 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 8144096,
+     "format": "binary",
+     "message": "<redacted 449 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 495 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 8136507,
+     "format": "binary",
+     "message": "<redacted 449 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 495 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 8300777,
+     "format": "binary",
+     "message": "<redacted 449 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 495 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 209849,
+     "format": "numeric",
+     "message": "<redacted 5 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 51 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 3519752,
+     "format": "numeric",
+     "message": "<redacted 34 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 80 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 8245495,
+     "format": "binary",
+     "message": "<redacted 728 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 774 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 4239112,
+     "format": "alpha",
+     "frag": "K",
+     "message": "<redacted 262 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 314 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 3519752,
+     "format": "numeric",
+     "message": "<redacted 34 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 80 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 3519752,
+     "format": "numeric",
+     "message": "<redacted 34 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 80 chars>"
+    },
+    "kind": "pager"
+   },
+   {
+    "data": {
+     "baud": 3200,
+     "capcode": 8147787,
+     "format": "binary",
+     "message": "<redacted 656 chars>",
+     "proto": "FLEX",
+     "protocol": "FLEX_NEXT",
+     "text": "<redacted 702 chars>"
+    },
+    "kind": "pager"
+   }
+  ],
+  "text": {}
+ },
+ "freq_hz": 929614000.0,
+ "health": {
+  "pager": {
+   "decodes": 12,
+   "flex": 12,
+   "input_dbfs": -1.8,
+   "pocsag": 0,
+   "samples": 661769,
+   "type": "PagerDemod"
+  }
+ },
+ "preset": "pager",
+ "rate_hz": 25000.0,
+ "recording": "/home/mick/src/ferrite/tests/modes/pager/capture.cf32",
+ "secs": 30.01216,
+ "verdict": "12 record(s) from 30.0 s of /home/mick/src/ferrite/tests/modes/pager/capture.cf32: pager 12\npager: 12 pages (POCSAG 0, FLEX 12) (input -1.8 dBFS)"
+}

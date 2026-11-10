@@ -115,6 +115,14 @@ fn policy_for(kind: &str) -> Policy {
         k if k.starts_with("params/") => Policy::Replace,
         // Capture / survey / scan jobs — keyed by id, never expire (the
         // registry caps its own list), no track.
+        // Decoded pictures (WEFAX charts, …) — one record per picture,
+        // its start / progress / end folded together; kept for the session.
+        "image" => Policy::Upsert {
+            key_field: "id",
+            ttl_ms: 0,
+            track: false,
+            merge: true,
+        },
         "jobs" => Policy::Upsert {
             key_field: "job_id",
             ttl_ms: 0,
@@ -204,6 +212,35 @@ pub fn is_decode_kind(kind: &str) -> bool {
             "activity" | "ai" | "jobs" | "analysis" | "emitter" | "emitter_config" | "station"
         )
         && !kind.starts_with("ai/")
+}
+
+/// Decode kinds whose bodies are other people's private traffic
+/// (paging = dispatch / hospital / personal messages).
+const PRIVATE_KINDS: &[&str] = &["pager"];
+
+/// With `redact`, replace the message bodies of [`PRIVATE_KINDS`]
+/// records (`{kind, data}`) with `<redacted N chars>` — counts, formats
+/// and addresses stay, so a reply still proves the decoder worked.
+pub fn redact_records(records: &mut [Value], redact: bool) {
+    if !redact {
+        return;
+    }
+    for r in records {
+        if !r["kind"]
+            .as_str()
+            .is_some_and(|k| PRIVATE_KINDS.contains(&k))
+        {
+            continue;
+        }
+        if let Some(d) = r.get_mut("data").and_then(Value::as_object_mut) {
+            for f in ["message", "text", "raw"] {
+                if let Some(v) = d.get_mut(f) {
+                    let n = v.as_str().map_or(0, |s| s.chars().count());
+                    *v = serde_json::json!(format!("<redacted {n} chars>"));
+                }
+            }
+        }
+    }
 }
 
 /// One decoder record. `data` is the emitting block's JSON verbatim.
@@ -430,6 +467,30 @@ impl DecoderStore {
     #[must_use]
     pub fn snapshot_kind(&self, kind: &str) -> Option<KindState> {
         self.guard().kinds.get(kind).cloned()
+    }
+
+    /// Every decode record (decode kinds only — see [`is_decode_kind`])
+    /// folded in `[from_ms, to_ms]`, oldest first, as `(kind, record)`.
+    /// Reads both the append logs and the keyed tables (an APRS station
+    /// re-heard in the window is its `current` row), deduplicated by seq.
+    pub fn decodes_between(&self, from_ms: u64, to_ms: u64) -> Vec<(String, Record)> {
+        let g = self.guard();
+        let mut seen = std::collections::HashSet::new();
+        let mut out: Vec<(String, Record)> = g
+            .kinds
+            .iter()
+            .filter(|(k, _)| is_decode_kind(k))
+            .flat_map(|(k, st)| {
+                st.recent
+                    .iter()
+                    .chain(st.current.values())
+                    .map(move |r| (k, r))
+            })
+            .filter(|(_, r)| (from_ms..=to_ms).contains(&r.at_ms) && seen.insert(r.seq))
+            .map(|(k, r)| (k.clone(), r.clone()))
+            .collect();
+        out.sort_by_key(|(_, r)| r.at_ms);
+        out
     }
 
     /// Fold a live param delta into the stored `blocks` snapshot, in
@@ -849,6 +910,27 @@ mod tests {
             .expect("kind present after poison recovery");
         assert_eq!(k.recent.len(), 1);
         assert_eq!(store.snapshot().seq, 1);
+    }
+
+    /// A capture's window gets the decodes folded inside it — logs and
+    /// keyed rows alike, once each — and nothing from bookkeeping kinds.
+    #[test]
+    fn decodes_between_reads_logs_and_tables_in_the_window() {
+        let s = DecoderStore::new();
+        let t0 = now_ms();
+        s.apply("ft8", serde_json::json!({ "msg": "CQ K1ABC FN42" }));
+        s.apply("aprs", serde_json::json!({ "call": "N0CALL", "raw": "x" }));
+        s.apply("activity", serde_json::json!({ "text": "not a decode" }));
+        let got = s.decodes_between(t0, now_ms());
+        let kinds: Vec<&str> = got.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(
+            kinds.contains(&"ft8") && kinds.contains(&"aprs"),
+            "{kinds:?}"
+        );
+        assert!(!kinds.contains(&"activity"));
+        let seqs: std::collections::HashSet<u64> = got.iter().map(|(_, r)| r.seq).collect();
+        assert_eq!(seqs.len(), got.len(), "each record once");
+        assert!(s.decodes_between(0, t0.saturating_sub(1)).is_empty());
     }
 
     #[test]

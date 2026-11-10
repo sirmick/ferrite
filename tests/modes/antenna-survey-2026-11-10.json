@@ -1,0 +1,149 @@
+[
+ {
+  "target": "MW KGO 810k",
+  "ant": "A",
+  "gain": 40,
+  "floor_dbfs": -64.5,
+  "best_peak_over_floor_db": 34.6
+ },
+ {
+  "target": "MW KGO 810k",
+  "ant": "B",
+  "gain": 40,
+  "floor_dbfs": -70.3,
+  "best_peak_over_floor_db": 41.1
+ },
+ {
+  "target": "MW KGO 810k",
+  "ant": "C",
+  "gain": 40,
+  "floor_dbfs": -48.4,
+  "best_peak_over_floor_db": 38.7
+ },
+ {
+  "target": "WWV 10 MHz",
+  "ant": "A",
+  "gain": 50,
+  "floor_dbfs": -68.1,
+  "best_peak_over_floor_db": 22.7
+ },
+ {
+  "target": "WWV 10 MHz",
+  "ant": "B",
+  "gain": 50,
+  "floor_dbfs": -88.7,
+  "best_peak_over_floor_db": 23.6
+ },
+ {
+  "target": "WWV 10 MHz",
+  "ant": "C",
+  "gain": 50,
+  "floor_dbfs": -65.9,
+  "best_peak_over_floor_db": 26.7
+ },
+ {
+  "target": "40m FT8",
+  "ant": "A",
+  "gain": 50,
+  "floor_dbfs": -71.2,
+  "best_peak_over_floor_db": 23.5
+ },
+ {
+  "target": "40m FT8",
+  "ant": "B",
+  "gain": 50,
+  "floor_dbfs": -92.0,
+  "best_peak_over_floor_db": 22.7
+ },
+ {
+  "target": "40m FT8",
+  "ant": "C",
+  "gain": 50,
+  "floor_dbfs": -63.8,
+  "best_peak_over_floor_db": 24.6
+ },
+ {
+  "target": "20m FT8",
+  "ant": "A",
+  "gain": 50,
+  "floor_dbfs": -65.6,
+  "best_peak_over_floor_db": 20.9
+ },
+ {
+  "target": "20m FT8",
+  "ant": "B",
+  "gain": 50,
+  "floor_dbfs": -90.6,
+  "best_peak_over_floor_db": 23.5
+ },
+ {
+  "target": "20m FT8",
+  "ant": "C",
+  "gain": 50,
+  "floor_dbfs": -65.8,
+  "best_peak_over_floor_db": 25.3
+ },
+ {
+  "target": "NWR 162.55",
+  "ant": "A",
+  "gain": 35,
+  "floor_dbfs": -42.7,
+  "best_peak_over_floor_db": 22.4
+ },
+ {
+  "target": "NWR 162.55",
+  "ant": "B",
+  "gain": 35,
+  "floor_dbfs": -61.2,
+  "best_peak_over_floor_db": 23.9
+ },
+ {
+  "target": "NWR 162.55",
+  "ant": "C",
+  "gain": 35,
+  "floor_dbfs": -55.9,
+  "best_peak_over_floor_db": 23.6
+ },
+ {
+  "target": "APRS-ish 144.39",
+  "ant": "A",
+  "gain": 22,
+  "floor_dbfs": -100.7,
+  "best_peak_over_floor_db": 18.9
+ },
+ {
+  "target": "APRS-ish 144.39",
+  "ant": "B",
+  "gain": 22,
+  "floor_dbfs": -104.6,
+  "best_peak_over_floor_db": 20.7
+ },
+ {
+  "target": "APRS-ish 144.39",
+  "ant": "C",
+  "gain": 22,
+  "floor_dbfs": -105.4,
+  "best_peak_over_floor_db": null
+ },
+ {
+  "target": "pager 929.614",
+  "ant": "A",
+  "gain": 40,
+  "floor_dbfs": -54.6,
+  "best_peak_over_floor_db": 42.3
+ },
+ {
+  "target": "pager 929.614",
+  "ant": "B",
+  "gain": 40,
+  "floor_dbfs": -66.0,
+  "best_peak_over_floor_db": 46.7
+ },
+ {
+  "target": "pager 929.614",
+  "ant": "C",
+  "gain": 40,
+  "floor_dbfs": -79.1,
+  "best_peak_over_floor_db": 41.9
+ }
+]

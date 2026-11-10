@@ -1,0 +1,163 @@
+{
+  "$schema": "https://ferrite.example/flowgraph-v1.json",
+  "name": "wefax",
+  "category": "Weather & alerts",
+  "label": "Weather fax (WEFAX)",
+  "description": "HF radiofacsimile: weather charts and satellite images broadcast by NOAA and others on a published schedule. Paints each chart as it arrives (start tone \u2192 phasing \u2192 image \u2192 stop tone) and saves it as a PNG.",
+  "ai_notes": "HF weather fax (F3C, 120 LPM, IOC 576). Tune by the ASSIGNED frequency with `listen --carrier <assigned> --preset wefax` (the dial lands 1.9 kHz below it; the WefaxDemod subcarrier is 1900 Hz). NMC Point Reyes: 4346 (01:40-16:08 UTC), 8682, 12786, 17151.2, 22527 (18:40-23:56) kHz; KVM70 Honolulu 9982.5/11090/16135; NOJ Kodiak 2054/4298/8459/12412.5. Schedules: https://tgftp.nws.noaa.gov/fax/hfreyes.txt (hfhi.txt, hfak.txt). NMC is silent 04:08-06:55 UTC. A chart takes ~10-13 min; records are kind=image (start/phased/progress/end) with `path` to the PNG under <captures>/images/wefax, served at /api/images/wefax/<file>. Longwire (C) on 4 MHz; audio NR is off (it eats the fax tones).",
+  "signal_wiki_url": "https://www.sigidwiki.com/wiki/WEFAX",
+  "sample_path": "samples/wefax/NMC_4346kHz_chart_usb-8k.wav",
+  "signal_wiki_image": "samples/wefax/NMC_surface_analysis.jpg",
+  "environments": [
+    "node",
+    "browser"
+  ],
+  "blocks": {
+    "src": {
+      "type": "Source",
+      "placement": "node",
+      "params": {
+        "center_freq_hz": 4344100.0,
+        "sample_rate_hz": 2400000.0,
+        "bandwidth_hz": 2000000.0
+      }
+    },
+    "tee": {
+      "type": "TeeIqF32",
+      "placement": "node"
+    },
+    "chan": {
+      "type": "Channelizer",
+      "placement": "node",
+      "params": {
+        "input_rate_hz": 2400000.0,
+        "output_rate_hz": 8000.0
+      }
+    },
+    "fft": {
+      "type": "FFT",
+      "placement": "node",
+      "params": {
+        "size": 16384,
+        "window": "hann",
+        "max_frames_per_second": 30
+      }
+    },
+    "logmag": {
+      "type": "LogMagU8",
+      "placement": "node",
+      "params": {
+        "size": 16384,
+        "alpha": 0.3
+      }
+    },
+    "demod": {
+      "type": "SsbDemod",
+      "placement": "node",
+      "params": {
+        "sample_rate_hz": 8000,
+        "sideband": "usb",
+        "audio_gain": 30.0
+      }
+    },
+    "audio_tee": {
+      "type": "TeeRealF32",
+      "placement": "node"
+    },
+    "audio_resamp": {
+      "type": "RealF32Resamp",
+      "placement_role": "audio",
+      "placement": "browser",
+      "when": {
+        "audio": true
+      },
+      "params": {
+        "output_rate_hz": 48000.0,
+        "stopband_db": 60.0
+      }
+    },
+    "audio_nr": {
+      "type": "AudioNrMono",
+      "placement_role": "nr",
+      "placement": "browser",
+      "when": {
+        "audio": true
+      },
+      "params": {
+        "sample_rate_hz": 48000.0,
+        "neural_enable": false,
+        "notch_enable": false,
+        "neural_attenuation_db": 18.0
+      }
+    },
+    "audio": {
+      "type": "AudioSink",
+      "placement": "browser",
+      "when": {
+        "audio": true
+      },
+      "params": {
+        "buffer_samples": 8192
+      }
+    },
+    "wefax": {
+      "type": "WefaxDemod",
+      "placement": "node",
+      "params": {
+        "rx_freq_hz": 1900.0,
+        "lpm": 120.0,
+        "ioc": 0.0
+      }
+    }
+  },
+  "wires": [
+    [
+      "src.out",
+      "tee.in"
+    ],
+    [
+      "tee.out0",
+      "chan.in"
+    ],
+    [
+      "tee.out1",
+      "fft.in"
+    ],
+    [
+      "chan.out",
+      "demod.in"
+    ],
+    [
+      "demod.out",
+      "audio_tee.in"
+    ],
+    [
+      "audio_tee.out0",
+      "wefax.in"
+    ],
+    [
+      "audio_tee.out1",
+      "audio_resamp.in"
+    ],
+    [
+      "audio_resamp.out",
+      "audio_nr.in"
+    ],
+    [
+      "audio_nr.out",
+      "audio.in"
+    ],
+    [
+      "fft.out",
+      "logmag.in"
+    ],
+    [
+      "wefax.events",
+      "ui:image"
+    ],
+    [
+      "logmag.out",
+      "ui:fft"
+    ]
+  ]
+}

@@ -595,6 +595,23 @@ impl Block for RdsDemod {
         w.produced[1] = produced_events;
         Ok(w)
     }
+
+    /// What `listen` / `decode` read to tell "no RDS here" from "groups
+    /// arriving, names still unconfirmed" (PS / RT are only emitted once
+    /// a whole pass is seen twice — a scrolling-PS station can take
+    /// minutes). `ps` / `rt` are the raw, possibly partial buffers.
+    fn health(&self) -> Option<serde_json::Value> {
+        let d = self.diag();
+        Some(serde_json::json!({
+            "groups_cum": d.groups,
+            "blocks_ok_cum": d.blocks_ok,
+            "sync_losses_cum": d.sync_losses,
+            "clock_ppm": d.clock_ppm,
+            "pi": d.pi,
+            "ps_raw": d.ps,
+            "rt_raw": d.rt,
+        }))
+    }
 }
 
 impl BlockFactory for RdsDemod {

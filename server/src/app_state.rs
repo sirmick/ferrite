@@ -465,6 +465,7 @@ impl AppState {
         // NativeOnly/WasmOnly blocks on the side they can actually run.
         apply_profile(&mut composed, &profile, &InventorySpecRegistry);
         inject_voice_transcribe(&mut composed, &profile);
+        crate::images::set_image_dirs(&mut composed, self);
         Ok(composed)
     }
 

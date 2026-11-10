@@ -59,6 +59,12 @@ pub struct ModulatedFileSourceParams {
     /// Reported downstream as the IQ centre (metadata only).
     pub center_freq_hz: f64,
     pub loop_playback: bool,
+    /// Emit at `output_rate_hz` against the wall clock. Live `replay`
+    /// sets it: a pure source is otherwise unthrottled (the scheduler
+    /// leaves pacing to an SDR's reader thread), so a file used to play
+    /// ~10× fast — a 20 s capture held 213 s of signal, and slot
+    /// decoders saw time run wrong. Off for tests and offline runs.
+    pub realtime: bool,
 }
 
 impl Default for ModulatedFileSourceParams {
@@ -75,6 +81,7 @@ impl Default for ModulatedFileSourceParams {
             rate_hz_hint: 0.0,
             center_freq_hz: 0.0,
             loop_playback: true,
+            realtime: false,
         }
     }
 }
@@ -105,6 +112,9 @@ enum Pipe {
 pub struct ModulatedFileSource {
     params: ModulatedFileSourceParams,
     pipe: Pipe,
+    /// Real-time pacing: when output started, and samples emitted since.
+    paced_from: Option<web_time::Instant>,
+    emitted: u64,
 }
 
 impl ModulatedFileSource {
@@ -182,7 +192,12 @@ impl ModulatedFileSource {
             }
             other => bail!("modulated_file_source: kind must be audio|iq, got {other:?}"),
         };
-        Ok(Self { params, pipe })
+        Ok(Self {
+            params,
+            pipe,
+            paced_from: None,
+            emitted: 0,
+        })
     }
 }
 
@@ -350,6 +365,21 @@ impl Block for ModulatedFileSource {
                 _ => None,
             })
             .unwrap_or(0);
+        // Real-time pacing: never run ahead of the wall clock by more than
+        // a 50 ms burst.
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let n = if self.params.realtime {
+            let rate = f64::from(self.params.output_rate_hz);
+            let t0 = *self.paced_from.get_or_insert_with(web_time::Instant::now);
+            let due = ((t0.elapsed().as_secs_f64() + 0.05) * rate) as u64;
+            n.min(due.saturating_sub(self.emitted) as usize)
+        } else {
+            n
+        };
         if n == 0 {
             return Ok(Work::new());
         }
@@ -450,6 +480,7 @@ impl Block for ModulatedFileSource {
             }
         }
 
+        self.emitted += produced as u64;
         let mut w = Work::new();
         w.produced[0] = produced;
         Ok(w)

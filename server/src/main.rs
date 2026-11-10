@@ -46,10 +46,12 @@ mod emitters;
 mod error;
 mod event_plane;
 mod frame_bus;
+mod images;
 mod inspect_api;
 mod listen_api;
 mod log_stream;
 mod preset_pipeline;
+mod radio_memory;
 mod routes;
 mod sigwiki;
 mod soapy_log;
@@ -240,6 +242,11 @@ struct Args {
     /// hang the CLI.
     #[arg(long = "probe-timeout-secs", default_value_t = 10)]
     probe_timeout_secs: u64,
+
+    /// Internal: run one offline `decode` job file and exit (the daemon
+    /// spawns this for decoders with process-global state).
+    #[arg(long = "offline-decode", value_name = "JOB", hide = true)]
+    offline_decode: Option<PathBuf>,
 }
 
 fn load_flowgraph(path: &std::path::Path) -> Result<FlowgraphDoc> {
@@ -313,6 +320,10 @@ async fn main() -> Result<()> {
     soapy_log::install();
 
     let args = Args::parse();
+
+    if let Some(job) = args.offline_decode.as_deref() {
+        return decode_api::offline_decode_main(job);
+    }
 
     let probe_timeout = Duration::from_secs(args.probe_timeout_secs);
 
@@ -425,6 +436,7 @@ async fn main() -> Result<()> {
     // snapshot both include it. Live kinds (graph/status/…) are rebuilt
     // just below, never restored.
     if let Some(dir) = &args.state_dir {
+        radio_memory::init(dir);
         sigwiki::set_cache_dir(dir.join("sigwiki"));
         store_persist::restore_from(&state.decoder_store(), dir);
         state.captures().reseed_from_store();
@@ -559,6 +571,7 @@ async fn main() -> Result<()> {
                 .delete(trunk_api::delete_trunk),
         )
         .route("/api/trunk/audio/:file", get(trunk_api::get_call_audio))
+        .route("/api/images/:mode/:file", get(images::get_image))
         .route("/api/decode", post(decode_api::post_decode))
         .route("/api/emitters", get(emitters::get_emitters))
         .route(
@@ -625,6 +638,7 @@ async fn main() -> Result<()> {
     // ferrited with `--bind 127.0.0.1:0` and need to discover the
     // ephemeral port without parsing tracing output.
     println!("ferrited listening addr={local}");
+    radio_memory::spawn_restore(state_for_save.clone());
     // On SIGINT/SIGTERM: flush the store, stop the pipeline (bounded —
     // a dead remote radio must not hang the exit), then leave. Axum's
     // graceful drain would wait forever on long-lived WebSockets.
