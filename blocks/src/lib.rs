@@ -74,6 +74,7 @@ pub mod rtl_433;
 pub mod sherpa_transcribe;
 pub mod signal_list;
 pub mod sine;
+pub mod slot_clock;
 #[cfg(feature = "soapysdr")]
 pub mod soapy_device;
 #[cfg(feature = "soapysdr")]

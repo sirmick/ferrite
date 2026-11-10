@@ -100,6 +100,10 @@ mod station;
 #[allow(dead_code, clippy::unused_async)]
 mod routes;
 
+#[path = "../src/radio_memory.rs"]
+#[allow(dead_code)]
+mod radio_memory;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dtmf_e2e_preset_round_trips_digits_across_cross_env_bridge() {
     let preset_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -246,6 +246,15 @@ mod native {
         tracing::info!(target: "decoder::transcribe", url, rate = src_rate_hz, "sherpa transcriber connected");
 
         let mut scratch = vec![0.0_f32; 16_384];
+        // Input-starvation flush: the sidecar only finalises a segment on
+        // trailing silence, so when the audio simply *stops* (a replayed
+        // file hits EOF, the pipeline halts) the last utterance would stay
+        // a partial forever. After STARVED of no audio, send FLUSH of
+        // silence once, so it endpoints.
+        const STARVED: std::time::Duration = std::time::Duration::from_secs(1);
+        const FLUSH_S: f64 = 3.0;
+        let mut last_audio = std::time::Instant::now();
+        let mut unflushed = false;
         while !stop.load(Ordering::Relaxed) {
             if reset.swap(false, Ordering::Relaxed) {
                 transcript.lock().unwrap().reset();
@@ -268,9 +277,17 @@ mod native {
                         return;
                     }
                 }
+                last_audio = std::time::Instant::now();
+                unflushed = true;
                 if n < scratch.len() {
                     break;
                 }
+            }
+            if unflushed && last_audio.elapsed() >= STARVED {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let n = (src_rate_hz * FLUSH_S) as usize;
+                let _ = sock.write(Message::Binary(vec![0u8; n * 4]));
+                unflushed = false;
             }
             let _ = sock.flush();
 

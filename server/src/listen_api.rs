@@ -59,6 +59,9 @@ pub struct ListenReq {
     /// Take the radio from the spectrum analyzer.
     #[serde(default)]
     pub force: bool,
+    /// Replace private message bodies (pager) in the reply.
+    #[serde(default)]
+    pub redact: bool,
 }
 
 fn caller(headers: &HeaderMap) -> String {
@@ -215,6 +218,40 @@ pub(crate) fn decoder_verdict(id: &str, h: &Value, secs: f64) -> Option<String> 
                 }
             }
         }
+        "RdsDemod" => {
+            let (groups, blocks) = (u(h, "groups"), u(h, "blocks_ok"));
+            #[allow(clippy::cast_precision_loss)]
+            let rate = groups as f64 / secs.max(1.0);
+            if groups > 0 {
+                let pi = h["pi"]
+                    .as_u64()
+                    .map(|p| format!(", PI {p:04X}"))
+                    .unwrap_or_default();
+                let ps = h["ps_raw"].as_str().unwrap_or_default().trim();
+                format!(
+                    "{id}: {groups} groups ({rate:.1}/s, ideal 11.4){pi}, PS so far \"{ps}\" — names emit only after a whole pass is seen twice (a scrolling PS can take minutes)"
+                )
+            } else if blocks > 0 {
+                format!(
+                    "{id}: {blocks} RDS blocks but no complete group — marginal SNR or multipath"
+                )
+            } else {
+                format!("{id}: no RDS sync in {secs:.0} s — the station carries no RDS, or the signal is too weak / overloaded")
+            }
+        }
+        "RttyDemod" | "Psk31Demod" | "OliviaDemod" | "ContestiaDemod" | "DominoexDemod"
+        | "Mt63Demod" | "ThrobDemod" | "NavtexDemod" | "CwDemod" | "FldigiAuto" => {
+            let chars = u(h, "decodes");
+            let rx = h["rx_freq_hz"].as_f64().unwrap_or(0.0);
+            if chars == 0 {
+                format!("{id}: no characters in {secs:.0} s — nothing in the passband, or not this mode{level}")
+            } else {
+                // fldigi turns noise and off-tune signals into confident
+                // random letters, and headless AFC can't search for the
+                // carrier — so the count alone proves nothing.
+                format!("{id}: {chars} characters{level} — read the text: noise and off-tune signals decode as random letters too. Headless AFC can't search, so the signal must sit on the {rx:.0} Hz audio tone (`listen --carrier <RF centre>`)")
+            }
+        }
         "EasDemod" => {
             let dec = u(h, "decodes");
             if dec > 0 {
@@ -266,8 +303,13 @@ pub(crate) fn decoder_verdict(id: &str, h: &Value, secs: f64) -> Option<String> 
         }
         "DmrDecode" => {
             let (syncs, lc) = (u(h, "syncs"), u(h, "lc_ok"));
+            // A bare 24-symbol sync correlation false-locks on noise; only
+            // a burst whose LC / embedded LC passes FEC is really DMR.
+            let verified = lc + u(h, "emb_ok");
             if syncs == 0 {
                 format!("{id}: no DMR sync")
+            } else if verified == 0 {
+                format!("{id}: no verified DMR — {syncs} raw sync matches but no burst passed FEC: noise or an idle channel, not a control channel{level}")
             } else if lc == 0 {
                 format!("{id}: {syncs} DMR syncs but no call header decoded — a control / data channel, or errors (try the dsd-fme preset)")
             } else {
@@ -386,7 +428,12 @@ pub async fn post_listen(
             .await
             .map_err(|e| AppError::radio_or_bad_request("LISTEN_FAILED", &e))?;
     }
-    let kinds = decode_kinds(&doc);
+    let mut kinds = decode_kinds(&doc);
+    // With transcription engaged, the transcript is this channel's
+    // decode — for a voice preset the only one.
+    if state.get_profile().await.transcribe && !kinds.iter().any(|k| k == "transcribe") {
+        kinds.push("transcribe".into());
+    }
     let preset = state.loaded_slug().unwrap_or_else(|| doc.name.clone());
     let mut out = json!({
         "freq_hz": freq_hz,
@@ -440,18 +487,25 @@ pub async fn post_listen(
     }
     records.sort_by_key(|(s, _)| *s);
     let total = records.len();
-    let recent: Vec<Value> = records
+    let mut recent: Vec<Value> = records
         .into_iter()
         .rev()
         .take(MAX_RECORDS)
         .rev()
         .map(|(_, v)| v)
         .collect();
+    crate::decoder_store::redact_records(&mut recent, req.redact);
     let health: Map<String, Value> = after
         .iter()
         .map(|(id, h)| (id.clone(), health_delta(before.get(id), h)))
         .collect();
     let mut lines: Vec<String> = Vec::new();
+    let source_type = state.get_source().await.type_name;
+    if source_type != "SoapySource" {
+        lines.push(format!(
+            "NO RADIO: the source is {source_type} (synthetic) — nothing below is RF. `device select <args>` first."
+        ));
+    }
     if total > 0 {
         lines.push(format!(
             "{total} decode(s) in {secs:.0} s: {}",
@@ -556,6 +610,30 @@ mod tests {
         assert!(decoder_verdict("ft8", &h, 30.0)
             .unwrap()
             .contains("no samples"));
+    }
+
+    #[test]
+    fn dmr_noise_syncs_are_not_called_a_control_channel() {
+        let noise = json!({"type": "DmrDecode", "syncs": 1318, "lc_ok": 0, "emb_ok": 0});
+        let v = decoder_verdict("dmr", &noise, 60.0).unwrap();
+        assert!(v.contains("no verified DMR"), "{v}");
+        let cc = json!({"type": "DmrDecode", "syncs": 900, "lc_ok": 0, "emb_ok": 40});
+        let v = decoder_verdict("dmr", &cc, 60.0).unwrap();
+        assert!(v.contains("no call header"), "{v}");
+    }
+
+    #[test]
+    fn rds_verdict_tells_unconfirmed_names_from_no_rds() {
+        let h = json!({"type": "RdsDemod", "groups": 339, "blocks_ok": 1400, "pi": 10539, "ps_raw": "Verdad  "});
+        let v = decoder_verdict("rds", &h, 30.0).unwrap();
+        assert!(
+            v.contains("339 groups") && v.contains("PI 292B") && v.contains("\"Verdad\""),
+            "{v}"
+        );
+        let h = json!({"type": "RdsDemod", "groups": 0, "blocks_ok": 0});
+        assert!(decoder_verdict("rds", &h, 30.0)
+            .unwrap()
+            .contains("no RDS sync"));
     }
 
     #[test]

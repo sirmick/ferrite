@@ -89,6 +89,10 @@ mod station;
 #[allow(dead_code, clippy::unused_async)]
 mod routes;
 
+#[path = "../src/radio_memory.rs"]
+#[allow(dead_code)]
+mod radio_memory;
+
 /// A trivial starting preset; the capture swaps in `capture_fm`.
 fn idle_preset() -> FlowgraphDoc {
     serde_json::from_value(json!({

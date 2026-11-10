@@ -95,6 +95,8 @@
         rate_hz_hint: sr,
         center_freq_hz: (custom ? 0 : selected?.center_freq_hz) ?? 0,
         loop_playback: loop,
+        // Play at the file's own rate, like a radio would deliver it.
+        realtime: true,
       },
     });
   }

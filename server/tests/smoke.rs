@@ -88,6 +88,10 @@ mod station;
 #[allow(dead_code, clippy::unused_async)]
 mod routes;
 
+#[path = "../src/radio_memory.rs"]
+#[allow(dead_code)]
+mod radio_memory;
+
 fn test_preset() -> FlowgraphDoc {
     // Cross-env preset with a `Source` placeholder — identical shape
     // to the shipped presets so this exercises the compose path.

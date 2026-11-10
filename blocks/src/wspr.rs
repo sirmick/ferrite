@@ -38,11 +38,6 @@
 //! `wasm32-unknown-unknown`. Shipped presets place it `node` so the
 //! decode happens once server-side and fans out via the log stream.
 
-// `web_time` re-exports `std::time` on native and uses the JS clock on
-// wasm32 (where `std::time::SystemTime::now()` panics) — lets the
-// UTC-slot-aligned decoder run browser-side.
-use web_time::{SystemTime, UNIX_EPOCH};
-
 use anyhow::{bail, Result};
 use ferrite_liquid_dsp::{FirdecimCx, Nco};
 use serde::Deserialize;
@@ -52,6 +47,7 @@ use crate::block::{
     Placement, PortSpec, PortType, ReconfigureScope, Work,
 };
 use crate::digital_spot::DigitalSpot;
+use crate::slot_clock::SlotClock;
 
 /// Required input sample rate. WSPR audio chain is pinned here; the
 /// front-end mix + ÷32 decimate assumes exactly 12 kHz in.
@@ -73,6 +69,9 @@ pub struct WsprDemodParams {
     /// (does not affect the decode). Lets the log line show the RF
     /// frequency the operator was parked on.
     pub dial_freq_hz: i32,
+    /// Unix ms of the first sample when replaying a recording (see
+    /// [`SlotClock`]); `0` (live) = the wall clock.
+    pub clock_start_unix_ms: f64,
 }
 
 impl Default for WsprDemodParams {
@@ -81,6 +80,7 @@ impl Default for WsprDemodParams {
             #[allow(clippy::cast_precision_loss)]
             sample_rate_hz: WSPR_AUDIO_RATE_HZ as f32,
             dial_freq_hz: 0,
+            clock_start_unix_ms: 0.0,
         }
     }
 }
@@ -125,6 +125,7 @@ pub struct WsprDemod {
     /// UTC slot index (`unix_ms / SLOT_MS`) currently being filled.
     /// `None` until the first sample lands.
     active_slot: Option<u64>,
+    clock: SlotClock,
     warned_off_rate: bool,
     input_rate_hz: f64,
     /// UTF-8 newline-delimited JSON spots queued for drain on the
@@ -158,6 +159,7 @@ impl WsprDemod {
             i_buf: Vec::with_capacity(ferrite_wsprd::WSPR_WINDOW_SAMPLES),
             q_buf: Vec::with_capacity(ferrite_wsprd::WSPR_WINDOW_SAMPLES),
             active_slot: None,
+            clock: SlotClock::new(params.clock_start_unix_ms),
             warned_off_rate: false,
             input_rate_hz: f64::from(params.sample_rate_hz),
             events_out: Vec::new(),
@@ -321,10 +323,7 @@ impl Block for WsprDemod {
         // upstream, even while we're between slots.
         work.consumed[0] = src.len();
 
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let now_ms = self.clock.now_ms(src.len(), self.input_rate_hz);
         let current_slot = now_ms / SLOT_MS;
         let active = self.active_slot.unwrap_or(current_slot);
         if active != current_slot {

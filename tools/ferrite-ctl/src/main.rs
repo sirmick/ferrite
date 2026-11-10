@@ -45,8 +45,9 @@ struct Cli {
     #[arg(long, env = "FERRITE_CTL_CONNECT", default_value = DEFAULT_CONNECT, global = true)]
     connect: String,
 
-    /// Emit compact one-line JSON instead of the pretty-printed
-    /// default. Output is JSON either way.
+    /// Emit compact one-line JSON. Most verbs print pretty JSON by
+    /// default; `listen` and `decode` print their verdict + records as
+    /// text unless `--json` is given.
     #[arg(long, global = true)]
     json: bool,
 
@@ -152,6 +153,13 @@ enum Cmd {
     /// One-shot world snapshot: pipeline status (+ `ready`), source
     /// config, active flowgraph, UI sinks.
     Status,
+    /// Structured decoder output from the server's store — the MCP
+    /// `decodes` tool: one kind (`aprs`, `ft8`, `pager`, `transcribe`,
+    /// `jobs`, …) as `{recent, current}`, or the whole store.
+    Decodes {
+        #[arg(long)]
+        kind: Option<String>,
+    },
     /// Capability schema of the currently-bound source (antennas, gain
     /// ladder, rate/bw/freq ranges, driver settings).
     Caps,
@@ -336,8 +344,17 @@ enum Cmd {
     /// Run a decoder preset over a snapshot or capture (not the live
     /// radio): `decode dsd-fme --snapshot snap-zfjj-17`.
     Decode {
-        /// Preset slug.
-        preset: String,
+        /// Preset slug (or `--preset`, the MCP tool's field name).
+        #[arg(required_unless_present = "preset_flag")]
+        preset: Option<String>,
+        #[arg(long = "preset", conflicts_with = "preset")]
+        preset_flag: Option<String>,
+        /// Replace private message bodies (pager) in the reply.
+        #[arg(long)]
+        redact: bool,
+        /// Also transcribe the audio (voice channels).
+        #[arg(long)]
+        transcribe: bool,
         #[arg(long)]
         snapshot: Option<String>,
         /// A `.cf32` capture (with its sidecar `.json`).
@@ -378,6 +395,9 @@ enum Cmd {
         secs: Option<f64>,
         #[arg(long)]
         force: bool,
+        /// Replace private message bodies (pager) in the reply.
+        #[arg(long)]
+        redact: bool,
     },
     /// Trunk following — a radio-owning mode like the spectrum analyzer
     /// (the `trunk-p25` preset, as the catalog loads it): `trunk start`
@@ -652,8 +672,10 @@ enum SigwikiCmd {
 #[derive(Subcommand, Debug)]
 enum CaptureCmd {
     /// Capture IQ. Default = non-disruptive live narrowband (tees the
-    /// post-channelizer cf32 stream). `--wideband` = full-rate
-    /// `Source → FileIqSink` (clobbers the live preset; needs a freq).
+    /// post-channelizer cf32 stream). `--wideband` = the raw full-span
+    /// stream off the radio, also a live tee (no preset swap; only a
+    /// software source falls back to the `capture_fm` swap, with `--force`
+    /// and a freq). The job reports the live decodes of its window.
     Iq {
         /// Centre frequency (Hz, SI shorthand). Optional: omit to
         /// record the session as-is, give one to retune first.
@@ -1145,6 +1167,13 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             emit(&v, json)
         }
         Cmd::Status => emit(&server.status_op().await.map_err(op_err)?, json),
+        Cmd::Decodes { kind } => emit(
+            &server
+                .decodes_op(mcp::DecodesArgs { kind })
+                .await
+                .map_err(op_err)?,
+            json,
+        ),
         Cmd::Caps => emit(
             &server.source_capabilities_op().await.map_err(op_err)?,
             json,
@@ -1509,6 +1538,9 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
         }
         Cmd::Decode {
             preset,
+            preset_flag,
+            redact,
+            transcribe,
             snapshot,
             path,
             freq,
@@ -1516,11 +1548,13 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
         } => {
             let v = server
                 .decode_op(mcp::DecodeArgs {
-                    preset,
+                    preset: preset.or(preset_flag).unwrap_or_default(),
                     snapshot,
                     path,
                     freq_hz: parse_si_opt(freq.as_deref())?,
                     speed,
+                    redact,
+                    transcribe,
                 })
                 .await
                 .map_err(op_err)?;
@@ -1576,6 +1610,7 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             no_station,
             secs,
             force,
+            redact,
         } => {
             let v = server
                 .listen_op(mcp::ListenArgs {
@@ -1592,6 +1627,7 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     station: Some(!no_station),
                     secs,
                     force,
+                    redact,
                     note: None,
                 })
                 .await

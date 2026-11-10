@@ -956,15 +956,14 @@ pub struct EmitterSettingsArgs {
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct DecodeArgs {
     /// Decoder preset slug (`dsd-fme`, `dmr`, `rtl433-433`, `pager`,
-    /// `adsb`, …). FT8 / WSPR / fldigi modes are refused (wall-clock
-    /// slots / shared state) — `listen` to those live.
+    /// `adsb`, `ft8-ft8`, `wspr`, `cw`, `rtty-45-170`, …).
     pub preset: String,
     /// A kept snapshot id (`snap-…` from `snapshot` / `inspect`).
     #[serde(default)]
     pub snapshot: Option<String>,
     /// Or a `.cf32` capture path (its sidecar `.json` gives rate and
-    /// centre) under the captures dir or /tmp/ferrite-captures — what
-    /// `start_capture_iq` writes.
+    /// centre) under the captures dir, `tests/modes/` or
+    /// /tmp/ferrite-captures — what `start_capture_iq` writes.
     #[serde(default)]
     pub path: Option<String>,
     /// Channel to decode, Hz (default: the recording's centre).
@@ -973,6 +972,14 @@ pub struct DecodeArgs {
     /// Playback speed × real time (default 4).
     #[serde(default)]
     pub speed: Option<f64>,
+    /// Replace private message bodies (pager) with `<redacted N chars>`.
+    #[serde(default)]
+    pub redact: bool,
+    /// Also transcribe the audio (node-side sherpa): `transcribe`
+    /// records come back with the decodes — how a voice channel (am,
+    /// nbfm, usb, lsb, nwr) is proven from a capture.
+    #[serde(default)]
+    pub transcribe: bool,
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -1010,6 +1017,9 @@ pub struct ListenArgs {
     /// Leave the spectrum analyzer if it holds the radio.
     #[serde(default)]
     pub force: bool,
+    /// Replace private message bodies (pager) with `<redacted N chars>`.
+    #[serde(default)]
+    pub redact: bool,
     /// Optional "why" note for the activity transcript.
     #[serde(default)]
     pub note: Option<String>,
@@ -1636,6 +1646,8 @@ impl FerriteServer {
             "rate_hz_hint": rate,
             "center_freq_hz": center,
             "loop_playback": loop_playback,
+            // Play at the file's own rate, like a radio would deliver it.
+            "realtime": true,
         });
         if let Some(sb) = sideband {
             params["sideband"] = json!(sb);
@@ -1813,7 +1825,8 @@ impl FerriteServer {
                 "/api/decode",
                 json!({
                     "preset": args.preset, "snapshot": args.snapshot, "path": args.path,
-                    "freq_hz": args.freq_hz, "speed": args.speed,
+                    "freq_hz": args.freq_hz, "speed": args.speed, "redact": args.redact,
+                    "transcribe": args.transcribe,
                 }),
                 "decode",
                 None,
@@ -1834,6 +1847,7 @@ impl FerriteServer {
                     "preset": args.preset,
                     "antenna": args.antenna, "gain_db": args.gain_db, "agc": args.agc,
                     "station": args.station, "secs": secs, "force": args.force,
+                    "redact": args.redact,
                 }),
                 "listen",
                 args.note.as_deref(),
@@ -2872,7 +2886,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Run a decoder preset over recorded IQ instead of the live radio — a kept `snapshot` (from `snapshot` / `inspect`) or a capture `path` (`start_capture_iq` output). Capture once, then try decoder after decoder on the same seconds (dsd-fme, dmr, rtl433-433, pager, packet, adsb, ais, …) without retuning or waiting for the next burst. `freq_hz` picks the channel inside a wideband recording (default its centre). Returns `{decodes:{count, by_kind, records:[{kind, data}]}, health, verdict}` like `listen`. The live receiver keeps running untouched. FT8 / WSPR / fldigi modes are refused — listen to those live."
+        description = "Run a decoder preset over recorded IQ instead of the live radio — a kept `snapshot` (from `snapshot` / `inspect`) or a capture `path` (`start_capture_iq` output). Capture once, then try decoder after decoder on the same seconds (dsd-fme, dmr, rtl433-433, pager, packet, adsb, ais, …) without retuning or waiting for the next burst. `freq_hz` picks the channel inside a wideband recording (default its centre). Returns `{decodes:{count, by_kind, records:[{kind, data}]}, health, verdict}` like `listen`. The live receiver keeps running untouched. FT8 / FT4 / WSPR replay on the recording's own UTC timeline (its sidecar `start_unix_ms`, which `start_capture_iq` stamps), so capture from before a slot boundary to past the next one (≥ 16 s FT8, ≥ 2.5 min WSPR). fldigi modes (cw, rtty, psk31, navtex, …) run in a separate process. `path` may also point into `tests/modes/`."
     )]
     async fn decode(
         &self,
@@ -3126,7 +3140,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Start an async IQ capture — both shapes are live tees, so the operator's UI session keeps running. Default (`wideband=false`) tees the post-channelizer cf32 stream (block `chan`, or the preset's only channelizer; on a multi-channel preset without one — `ais` — name it with `block`, e.g. `chan_a` = AIS-1): the narrow slice the demod sees. `wideband=true` tees the raw full-span cf32 straight off the SDR (block `src`, before DC block / channelizer) at the live source rate — 8 bytes × rate per second of disk (16 MB/s at 2 MS/s); the cap is exact in samples. Optional `freq_hz` retunes first (visible to the operator, like a `tune`). `sample_rate_hz`/`bandwidth_hz`/`gain_db` are NOT applied by the wideband tee — change the live source with `set_block_param(block='src', …)` first if you need a different rate. **Returns immediately** with a `job_id`; wait for it with `await_events(kind=\"jobs/<job_id>\", include_retained=true, filter={\"status\":[\"done\",\"failed\",\"interrupted\"]})` — the record carries `output_path` and the sidecar JSON (`sample_rate_hz`, `center_freq_hz`, `samples_written`). Defaults `out` to `/tmp/ferrite-captures/iq-<unix_ms>-<freq>mhz.cf32`. Wideband needs a hardware (SoapySDR) source; against a software/test source it falls back to the old preset-swap recording only with `force:true` + `freq_hz` (session restored afterwards). Start and completion both appear on the operator's AI activity transcript."
+        description = "Start an async IQ capture — both shapes are live tees, so the operator's UI session keeps running. Default (`wideband=false`) tees the post-channelizer cf32 stream (block `chan`, or the preset's only channelizer; on a multi-channel preset without one — `ais` — name it with `block`, e.g. `chan_a` = AIS-1): the narrow slice the demod sees. `wideband=true` tees the raw full-span cf32 straight off the SDR (block `src`, before DC block / channelizer) at the live source rate — 8 bytes × rate per second of disk (16 MB/s at 2 MS/s); the cap is exact in samples. Optional `freq_hz` retunes first (visible to the operator, like a `tune`). `sample_rate_hz`/`bandwidth_hz`/`gain_db` are NOT applied by the wideband tee — change the live source with `set_block_param(block='src', …)` first if you need a different rate. **Returns immediately** with a `job_id`; wait for it with `await_events(kind=\"jobs/<job_id>\", include_retained=true, filter={\"status\":[\"done\",\"failed\",\"interrupted\"]})` — the record carries `output_path` and the sidecar JSON (`sample_rate_hz`, `center_freq_hz`, `samples_written`). Defaults `out` to `/tmp/ferrite-captures/iq-<unix_ms>-<freq>mhz.cf32`. Wideband needs a hardware (SoapySDR) source; against a software/test source it falls back to the old preset-swap recording only with `force:true` + `freq_hz` (session restored afterwards). Start and completion both appear on the operator's AI activity transcript. The finished job also carries `live_decodes` — `{count, by_kind, records}` of what the live decoders emitted during the recording (pager bodies redacted) — so `decode` on the capture can be checked against what was heard live in one step. Its sidecar records `start_unix_ms` and the `capture_source` (antenna, gain)."
     )]
     async fn start_capture_iq(
         &self,
