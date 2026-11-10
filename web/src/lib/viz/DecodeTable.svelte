@@ -33,6 +33,9 @@
     defaultSort?: { key: keyof Row & string; dir: 'asc' | 'desc' };
     /** Empty-state line. */
     placeholder?: string;
+    /** Hover text for a row — detail that doesn't earn a column
+     *  (e.g. an APRS station's position). */
+    rowTitle?: (row: Row) => string;
   }
 
   let {
@@ -42,6 +45,7 @@
     onselect,
     defaultSort,
     placeholder = 'waiting for decodes…',
+    rowTitle,
   }: Props = $props();
 
   // `defaultSort` is an initial seed only — user header clicks own it
@@ -123,6 +127,7 @@
             selectedId
               ? 'bg-sky-900/40 text-slate-100'
               : 'text-slate-300 hover:bg-slate-800/40'}"
+            title={rowTitle?.(row)}
             onclick={() => selectRow(row.id)}
           >
             {#each columns as col (col.key)}

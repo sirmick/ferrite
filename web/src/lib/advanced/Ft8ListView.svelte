@@ -23,6 +23,11 @@
   // DX call). Default to ft8 until the first decode lands.
   let mode = $derived(ft8.decodes.at(-1)?.t ?? 'ft8');
 
+  // Look a callsign up on QRZ.com (hashed / garbled calls get no link).
+  const qrz = (call: string | null) =>
+    call && /^[A-Z0-9/]*\d[A-Z0-9/]*$/.test(call) && call.length >= 3
+      ? `https://www.qrz.com/db/${encodeURIComponent(call)}`
+      : null;
   const hms = (utc: number) => (utc ? new Date(utc * 1000).toISOString().slice(11, 19) : '—');
   const snr = (d: FtDecode) => (d.snr > 0 ? `+${d.snr}` : `${d.snr}`);
 
@@ -47,7 +52,12 @@
       numeric: true,
       format: (d: FtDecode) => `${Math.round(d.freq)}`,
     },
-    { key: 'de' as const, label: 'Call', format: (d: FtDecode) => d.de || '—' },
+    {
+      key: 'de' as const,
+      label: 'Call',
+      format: (d: FtDecode) => d.de || '—',
+      href: (d: FtDecode) => qrz(d.de),
+    },
     ...(mode === 'wspr'
       ? [
           {
@@ -68,6 +78,7 @@
             key: 'dx' as const,
             label: 'To',
             format: (d: FtDecode) => d.dx ?? '—',
+            href: (d: FtDecode) => qrz(d.dx),
           },
         ]),
     { key: 'msg' as const, label: 'Message', format: (d: FtDecode) => d.msg },

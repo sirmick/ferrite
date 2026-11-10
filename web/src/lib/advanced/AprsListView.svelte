@@ -5,12 +5,31 @@
   import { aprs, type AprsStation } from '$lib/aprs/store.svelte';
   import DecodeTable from '$lib/viz/DecodeTable.svelte';
 
-  const fix = (v: number | null) => (v === null ? '—' : v.toFixed(3));
+  // When it was last heard: time today, date + time before that.
+  const heard = (ms: number) => {
+    const d = new Date(ms);
+    const today = new Date().toDateString() === d.toDateString();
+    return today
+      ? d.toLocaleTimeString([], { hour12: false })
+      : d.toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        });
+  };
+  // A station's APRS history, map and raw packets.
+  const aprsFi = (s: AprsStation) => `https://aprs.fi/#!call=a%2F${encodeURIComponent(s.id)}`;
   const columns = [
-    { key: 'id' as const, label: 'Station' },
+    { key: 'id' as const, label: 'Station', href: aprsFi },
+    {
+      key: 'seenMs' as const,
+      label: 'Heard',
+      numeric: true,
+      format: (s: AprsStation) => heard(s.seenMs),
+    },
     { key: 'kind' as const, label: 'Type' },
-    { key: 'lat' as const, label: 'Lat', numeric: true, format: (s: AprsStation) => fix(s.lat) },
-    { key: 'lon' as const, label: 'Lon', numeric: true, format: (s: AprsStation) => fix(s.lon) },
     {
       key: 'text' as const,
       label: 'Comment / text',
@@ -18,6 +37,14 @@
     },
     { key: 'msgs' as const, label: 'n', numeric: true, format: (s: AprsStation) => `${s.msgs}` },
   ];
+  // Position and path live in the row tooltip (they rarely need a column).
+  const rowTitle = (s: AprsStation) =>
+    [
+      s.lat !== null && s.lon !== null ? `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}` : 'no position',
+      s.path ? `via ${s.path}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
 </script>
 
 <div
@@ -35,7 +62,8 @@
       rows={aprs.stations}
       selectedId={aprs.selected}
       onselect={(id) => (aprs.selected = id)}
-      defaultSort={{ key: 'msgs', dir: 'desc' }}
+      defaultSort={{ key: 'seenMs', dir: 'desc' }}
+      {rowTitle}
       placeholder="listening for APRS… (144.39 NA / 144.80 EU)"
     />
   </div>
