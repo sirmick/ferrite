@@ -72,8 +72,11 @@ jobs:
         # inside `debug_assert_eq!` once dropped every release-mode
         # SoapySDR delivery for three months while this job was green.
         # Blocks only — it's where the hot-path DSP lives and the extra
-        # compile is ~1 min on a warm cache.
-        run: cargo test --release -p ferrite-blocks
+        # compile is ~1 min on a warm cache. Same decoder features as
+        # the server binary: `-p ferrite-blocks` alone gets the crate's
+        # empty default set, which silently compiled the ft8 / wspr /
+        # fldigi e2e suites to zero tests.
+        run: cargo test --release -p ferrite-blocks --features soapysdr,multimon,adsb,ais,ft8,wspr,rtl_433,fldigi,vocoder
 
       - name: cargo check (wasm32)
         run: cargo check -p ferrite-blocks --target wasm32-unknown-unknown --features wasm
