@@ -1,8 +1,10 @@
 # wefax — HF weather fax (NMC Point Reyes)
 
-**Received 2026-11-10 03:01–03:15 UTC and decoded off-line to a legible
-chart. No in-app decoder exists yet — this is a captured-IQ + prototype
-proof, not a Ferrite decoder proof.**
+**Received 2026-11-10 03:01–03:15 UTC.** First decoded with the Python
+prototype; since 05:20 UTC Ferrite has its own decoder (`WefaxDemod`,
+preset `wefax`), which decodes this capture start tone → phasing →
+1069 lines → stop tone, correctly phased (slant −12.5 ppm). The fixture
+(`fixture.wav`, 640 s from the chart's start) is replayed in CI.
 
 | | |
 |---|---|
@@ -30,13 +32,13 @@ which eats pure tones.
 
 ## Notes / to do
 
-- **Phase alignment is off**: the prototype's left-edge pick lands
+- (Prototype only, fixed by WefaxDemod's phasing lock.) **Phase alignment was off**: the prototype's left-edge pick lands
   mid-chart, so the image is wrapped sideways (the chart's true edge is
   the vertical white band ~2/3 across). The 2026-10-17 run used the
   phasing pulses; this capture started mid-gap so the start tone /
   phasing wasn't found (`start_tone_300` 0.03). Fix: find the phasing
   pulse train in the first ~30 s of each chart.
 - The chart is sent rotated (title text runs vertically).
-- An in-app `WefaxDecoder` block (roadmap Phase 5) would make this a
-  normal preset: audio in → line rows → PNG in the state dir + a record
-  per chart.
+- In-app now: `listen --carrier 4346k --preset wefax`; charts land in
+  `<captures>/images/wefax/`, show in the UI's Images view, and reach the
+  agent via MCP `decoded_image`.

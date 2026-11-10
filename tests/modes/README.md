@@ -76,7 +76,7 @@ them.
 | [pager](pager/README.md) | ✅ FLEX 929.614, 82 pages / 60 s | ✅ 30 s, 25 kS/s (6 MB) — **private, never commit** | ⚠️ 12/18 in window, ⊂ live; 1 frame 1/7 | 2026-11-10 | Antenna A; POCSAG not seen yet |
 | [rtl433-433](rtl433-433/README.md) | ✅ 37 decodes / 90 s, 7+ models | ✅ 60 s, 250 kS/s (120 MB) | ✅ 25 = 25, same 10 sensors | 2026-11-10 | Antenna A |
 | [trunk-p25](trunk-p25/README.md) | ✅ SYSID 5E4, 14 clear calls / 90 s | — (9.6 MS/s window) | — | 2026-11-10 | Antenna A; live only |
-| [wefax](wefax/README.md) | ✅ NMC 4346, Pacific surface analysis (off-line prototype decode) | ✅ 840 s, 8 kS/s (54 MB) | — no in-app decoder | 2026-11-10 | Antenna C; phase alignment off |
+| [wefax](wefax/README.md) | ✅ NMC 4346, Pacific surface analysis | ✅ 840 s, 8 kS/s (54 MB) | ✅ in-app WefaxDemod: 1069 lines, phased | 2026-11-10 | Antenna C |
 | [wspr](wspr/README.md) | ✅ 20 m, `WW0WWV DN70` | ✅ 125 s, 12 kS/s (12 MB) | ✅ identical spot, same slot | 2026-11-10 | Antenna C |
 | [wbam](wbam/README.md) | ✅ 810 KGO, fluent transcript | ✅ 30 s, 12 kS/s (2.9 MB) | ✅ `decode --transcribe`: speech (weak audio) | 2026-11-10 | Antenna B dial 40 |
 | [wbfm](wbfm/README.md) | ✅ 94.5 RDS PI 0x292B + RT, 11.6 groups/s | ✅ 30 s, 240 kS/s (58 MB) | ✅ same PI / RT | 2026-11-09 | Antenna A gain 40; station table's B/22 overloads |

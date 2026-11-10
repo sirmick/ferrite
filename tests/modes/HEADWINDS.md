@@ -7,7 +7,7 @@ matters to an agent, status.
 
 | Fixed | Open | Decision / environment |
 |---|---|---|
-| 1 2 3 4 6 7 8 9 11 12 13 14 15 16 17 19 21 22 23 25 26 27 · 5 (timeout, untested live) | 10 20 24 (diagnosed) | 18 (station table — Mick) |
+| 1 2 3 4 6 7 8 9 11 12 13 14 15 16 17 19 21 22 23 25 26 27 30 · 5 (timeout, untested live) | 10 20 24 (diagnosed) 28 29 31 | 18 (station table — Mick) |
 
 ## 2026-11-09 — offline decode for every mode (setup session)
 
@@ -186,8 +186,8 @@ matters to an agent, status.
     Open (also in the October notes): line / message records for navtex
     (`ZCZC … NNNN` as one record), word mode for the rest.
 30. **No in-app WEFAX decoder** — proof needed a capture + an out-of-tree
-    Python prototype. Design agreed in principle (WefaxDemod block, row
-    frames to the UI, PNG writer, `fax` records, `fax_image` MCP tool).
+    Python prototype. **Fixed:** `WefaxDemod` + preset `wefax` + Images
+    view + MCP `decoded_image`; it also joins a chart already in progress.
 31. **`wbfm_stereo` doesn't report pilot lock**, so stereo can't be
     proven — only its RDS. Open: StereoDecoder health (pilot level,
     lock).
