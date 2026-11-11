@@ -79,15 +79,52 @@ def build_recognizer() -> sherpa_onnx.OnlineRecognizer:
 SAMPLE_RATE = 16000
 
 
-def _resample_16k(samples: np.ndarray, src_rate: int) -> np.ndarray:
-    if src_rate == SAMPLE_RATE:
-        return samples
-    n = int(len(samples) * SAMPLE_RATE / src_rate)
-    if n <= 0:
-        return np.empty(0, dtype=np.float32)
-    xp = np.arange(len(samples))
-    x = np.linspace(0, len(samples), n, endpoint=False)
-    return np.interp(x, xp, samples).astype(np.float32)
+class Resampler:
+    """Streaming resampler to SAMPLE_RATE whose output does not depend on
+    how the input is chunked: a windowed-sinc low-pass (when
+    downsampling) with its delay line carried across chunks, then linear
+    interpolation at a continuous fractional position. Resampling each
+    websocket frame on its own restarted the phase, dropped up to a
+    couple of samples per frame and skipped the anti-alias filter — so
+    the recogniser heard slightly different audio depending on timing."""
+
+    def __init__(self, src_rate: int, taps: int = 63):
+        self.src = int(src_rate)
+        self.step = self.src / SAMPLE_RATE  # input samples per output sample
+        if self.src > SAMPLE_RATE:
+            cut = 0.45 * SAMPLE_RATE / self.src  # cycles/sample, < 8 kHz
+            n = np.arange(taps) - (taps - 1) / 2
+            h = 2 * cut * np.sinc(2 * cut * n) * np.hamming(taps)
+            self.h = (h / h.sum()).astype(np.float32)
+        else:
+            self.h = np.ones(1, dtype=np.float32)
+        self.tail = np.zeros(len(self.h) - 1, dtype=np.float32)
+        self.pos = 0.0  # next output position, in filtered-input samples
+        self.prev = None  # last filtered sample of the previous chunk
+
+    def __call__(self, samples: np.ndarray) -> np.ndarray:
+        if self.src == SAMPLE_RATE:
+            return samples
+        buf = np.concatenate([self.tail, samples.astype(np.float32)])
+        y = np.convolve(buf, self.h, mode="valid") if len(self.h) > 1 else buf
+        if len(self.h) > 1:
+            self.tail = buf[-(len(self.h) - 1):]
+        # Index 0 of `seq` is the previous chunk's last sample (position −1).
+        seq = y if self.prev is None else np.concatenate([[self.prev], y])
+        base = 0.0 if self.prev is None else -1.0
+        if len(y) == 0:
+            return np.empty(0, dtype=np.float32)
+        last = len(y) - 1  # interpolation needs x ≤ last
+        if self.pos > last:
+            self.pos -= len(y)
+            self.prev = y[-1]
+            return np.empty(0, dtype=np.float32)
+        k = int(np.floor((last - self.pos) / self.step)) + 1
+        x = self.pos + self.step * np.arange(k)
+        out = np.interp(x - base, np.arange(len(seq)), seq).astype(np.float32)
+        self.pos = x[-1] + self.step - len(y)
+        self.prev = y[-1]
+        return out
 
 
 async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer):
@@ -96,12 +133,13 @@ async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer):
     consumed = 0.0
     last_partial = ""
     src_rate = SAMPLE_RATE  # overridden by the {"sample_rate":…} handshake
+    resample = Resampler(src_rate)
     async for msg in ws:
         if isinstance(msg, (bytes, bytearray)):
             samples = np.frombuffer(msg, dtype=np.float32)
             if samples.size == 0:
                 continue
-            samples = _resample_16k(samples, src_rate)
+            samples = resample(samples)
             if samples.size == 0:
                 continue
             consumed += samples.size / SAMPLE_RATE
@@ -128,6 +166,7 @@ async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer):
             if "sample_rate" in obj:
                 try:
                     src_rate = max(1, int(obj["sample_rate"]))
+                    resample = Resampler(src_rate)
                 except (TypeError, ValueError):
                     pass
             if obj.get("reset"):
