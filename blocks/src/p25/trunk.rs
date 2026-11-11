@@ -167,6 +167,13 @@ fn pick_talker(
     waiting.min_by_key(|&(seq, t, tier)| (tier, Some(t) != tg, seq))
 }
 
+/// `tg_text` keyed by talkgroup number (non-numeric keys dropped).
+fn parse_tg_text(m: &BTreeMap<String, String>) -> std::collections::HashMap<u32, String> {
+    m.iter()
+        .filter_map(|(k, v)| Some((k.parse().ok()?, v.clone())))
+        .collect()
+}
+
 /// The priority rules: regexes over a talkgroup's directory text
 /// (`alpha tag | description | tag | agency`), first match wins.
 #[derive(Default)]
@@ -671,6 +678,10 @@ pub struct P25TrunkParams {
     pub lockout: String,
     /// Tier 3 ("all else") plays.
     pub play_tier3: bool,
+    /// Each talkgroup's directory text the rules match (`{"2451": "SJFD
+    /// Dispatch | Fire Dispatch | Fire Dispatch | San Jose Fire"}`),
+    /// pushed by the daemon for the system it bound (live).
+    pub tg_text: BTreeMap<String, String>,
 }
 
 /// Defaults: dispatch first, then the public-safety services.
@@ -692,6 +703,7 @@ impl Default for P25TrunkParams {
             priority_2: DEFAULT_PRIORITY_2.into(),
             lockout: String::new(),
             play_tier3: true,
+            tg_text: BTreeMap::new(),
         }
     }
 }
@@ -752,12 +764,13 @@ fn key(freq_hz: f64) -> u64 {
 }
 
 impl P25Trunk {
-    pub fn new(params: P25TrunkParams) -> Result<Self> {
+    pub fn new(mut params: P25TrunkParams) -> Result<Self> {
         // The LO is unknown until the stream's first call; `retune` aims
         // the DDC once it is.
         let cc = Ddc::with_detector(params.input_rate_hz, 0.0, CC_DETECTOR)?;
         let dec = P25ControlDecoder::new(cc.out_rate_hz(), false);
         let rules = Rules::compile(&params.priority_1, &params.priority_2, &params.lockout)?;
+        let params_tg_text = std::mem::take(&mut params.tg_text);
         let playout = Playout {
             play_rest: params.play_tier3,
             ..Playout::default()
@@ -781,7 +794,7 @@ impl P25Trunk {
             cc_ok: 0,
             cc_ok_at: 0.0,
             rules,
-            tg_text: std::collections::HashMap::new(),
+            tg_text: parse_tg_text(&params_tg_text),
             tiers: std::collections::HashMap::new(),
         })
     }
@@ -1353,10 +1366,11 @@ impl Block for P25Trunk {
                     self.playout.play_rest = *b;
                 }
                 ("tg_text", Value::Object(m)) => {
-                    self.tg_text = m
+                    let m: BTreeMap<String, String> = m
                         .iter()
-                        .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
+                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
                         .collect();
+                    self.tg_text = parse_tg_text(&m);
                     self.rules_changed();
                 }
                 ("cc_hunt_hz", Value::Array(a)) => {
@@ -1955,5 +1969,26 @@ mod tests {
         t.apply_live_params(&json!({"lockout": "dispatch"}))
             .unwrap();
         assert_eq!(t.tier_of(2451), TIER_LOCKOUT);
+    }
+
+    #[test]
+    fn names_given_at_construction_are_tiered_too() {
+        // Entering the mode stages `tg_text` into the preset before the
+        // pipeline starts: the block is built with it.
+        let mut t = P25Trunk::new(P25TrunkParams {
+            tg_text: [(
+                "2451".to_string(),
+                text(
+                    "SJFD Dispatch",
+                    "Fire Dispatch",
+                    "Fire Dispatch",
+                    "San Jose Fire",
+                ),
+            )]
+            .into(),
+            ..P25TrunkParams::default()
+        })
+        .unwrap();
+        assert_eq!(t.tier_of(2451), 1);
     }
 }
