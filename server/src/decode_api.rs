@@ -732,6 +732,12 @@ mod tests {
                 continue;
             };
             let slug = dir.file_name().unwrap().to_string_lossy().to_string();
+            // `FERRITE_FIXTURES=wbam,nwr` replays just those.
+            if let Ok(only) = std::env::var("FERRITE_FIXTURES") {
+                if !only.split(',').any(|o| o.trim() == slug) {
+                    continue;
+                }
+            }
             let e: Value = serde_json::from_str(&text).unwrap();
             let fixture = dir.join(e["fixture"].as_str().unwrap_or("fixture.wav"));
             let size = std::fs::metadata(&fixture).map(|m| m.len()).unwrap_or(0);

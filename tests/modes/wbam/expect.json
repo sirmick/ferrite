@@ -8,5 +8,11 @@
   ],
   "min_by_kind": {
     "transcribe": 1
+  },
+  "text_contains": {
+    "transcribe": [
+      "president",
+      "congress"
+    ]
   }
 }

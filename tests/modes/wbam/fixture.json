@@ -3,12 +3,10 @@
     "params": {
       "agc": false,
       "antenna": "Antenna B",
-      "args": "driver=sdrplay,serial=224001D748",
+      "args": "driver=sdrplay,label=SDRplay Dev0 RSPdx 224001D748,serial=224001D748",
       "bandwidth_hz": 1536000.0,
-      "center_freq_hz": 810000.0,
+      "center_freq_hz": 801600.0,
       "gain_db": 40.0,
-      "record_max_seconds": 3.0,
-      "record_path": "",
       "sample_rate_hz": 2400000.0,
       "settings": {
         "dabnotch_ctrl": "true",
@@ -20,19 +18,19 @@
   "center_freq_hz": 810000.0,
   "decim_factor": 200,
   "format": "wav-pcm-s16-stereo-iq",
-  "freq_shift_hz": 0.0,
+  "freq_shift_hz": 8400.0,
   "input_rate_hz": 2400000.0,
   "sample_rate_hz": 12000.0,
   "source": {
     "origin": "ferrite-record"
   },
-  "start_unix_ms": 1794270295032,
+  "start_unix_ms": 1794366034007,
   "file": "fixture.wav",
-  "samples": 360105,
-  "duration_s": 30.009,
+  "samples": 360013,
+  "duration_s": 30.001,
   "trimmed_from": {
     "file": "capture.cf32",
     "start_s": 0.0,
-    "dur_s": 30.009
+    "dur_s": 30.001
   }
 }
