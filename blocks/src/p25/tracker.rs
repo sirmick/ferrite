@@ -91,6 +91,11 @@ pub struct TrunkTracker {
     wacn: Option<u32>,
     sysid: Option<u16>,
     this_site: Option<(u8, u8, Channel)>,
+    /// When the system identity was last announced (`now_s`). Re-sent
+    /// every [`SYSTEM_REFRESH_S`] even unchanged: the store's trunk log is
+    /// capped, and call chatter would otherwise push the only `system`
+    /// record out — leaving a newly opened view without the system.
+    system_at: Option<f64>,
     /// Every (role, rfss, site, control channel) announced so far — a site
     /// broadcasts several secondaries, rotating which two it names.
     sites: BTreeSet<(&'static str, u8, u8, Channel)>,
@@ -99,6 +104,9 @@ pub struct TrunkTracker {
     events: Vec<TrunkEvent>,
     pub stats: TrackerStats,
 }
+
+/// Re-announce an unchanged system identity this often (s).
+const SYSTEM_REFRESH_S: f64 = 60.0;
 
 fn mhz(hz: f64) -> String {
     format!("{:.5} MHz", hz / 1e6)
@@ -181,10 +189,10 @@ impl TrunkTracker {
                 }
             }
             Tsbk::NetStatus { wacn, sysid, .. } => {
-                if self.wacn != Some(wacn) || self.sysid != Some(sysid) {
+                if self.wacn != Some(wacn) || self.sysid != Some(sysid) || self.system_due(now_s) {
                     self.wacn = Some(wacn);
                     self.sysid = Some(sysid);
-                    self.emit_system();
+                    self.emit_system(now_s);
                 }
             }
             Tsbk::RfssStatus {
@@ -194,10 +202,10 @@ impl TrunkTracker {
                 channel,
             } => {
                 let changed = self.this_site != Some((rfss, site, channel));
-                if changed || self.sysid != Some(sysid) {
+                if changed || self.sysid != Some(sysid) || self.system_due(now_s) {
                     self.sysid = Some(sysid);
                     self.this_site = Some((rfss, site, channel));
-                    self.emit_system();
+                    self.emit_system(now_s);
                 }
             }
             Tsbk::AdjacentSite {
@@ -269,7 +277,13 @@ impl TrunkTracker {
         self.expire(now_s);
     }
 
-    fn emit_system(&mut self) {
+    fn system_due(&self, now_s: f64) -> bool {
+        self.system_at
+            .is_some_and(|t| now_s - t >= SYSTEM_REFRESH_S)
+    }
+
+    fn emit_system(&mut self, now_s: f64) {
+        self.system_at = Some(now_s);
         let mut e = self.base("system");
         e.wacn = self.wacn.map(|w| format!("{w:05X}"));
         e.sysid = self.sysid.map(|s| format!("{s:03X}"));
@@ -383,5 +397,34 @@ impl TrunkTracker {
             self.events.push(e);
             self.calls.remove(&(tg, ch));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An unchanged system is re-announced once a minute, so a capped
+    /// event log always holds a recent `system` record.
+    #[test]
+    fn unchanged_system_is_reannounced_every_minute() {
+        let mut t = TrunkTracker::new();
+        let net = Tsbk::NetStatus {
+            wacn: 0xBEE00,
+            sysid: 0x5E4,
+            channel: Channel(0x17A0),
+        };
+        let systems = |t: &mut TrunkTracker| {
+            t.drain_events()
+                .iter()
+                .filter(|e| e.event == "system")
+                .count()
+        };
+        t.push(0.0, 0x5E2, &net);
+        assert_eq!(systems(&mut t), 1, "first sighting announces");
+        t.push(10.0, 0x5E2, &net);
+        assert_eq!(systems(&mut t), 0, "unchanged within a minute: quiet");
+        t.push(61.0, 0x5E2, &net);
+        assert_eq!(systems(&mut t), 1, "re-announced after a minute");
     }
 }

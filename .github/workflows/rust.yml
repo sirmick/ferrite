@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        # No `lfs: true`: the per-mode off-air fixtures (tests/modes/*/
+        # fixture.wav, Git LFS) are replayed by the local gate,
+        # scripts/ci-local.sh; here they're pointer files and skipped.
 
       - name: Install system deps
         # libsoapysdr-dev: ferrited + the `soapysdr` feature on

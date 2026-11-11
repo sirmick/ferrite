@@ -1,0 +1,2 @@
+# Per-mode proof fixtures (16-bit WAV IQ) — Git LFS
+tests/modes/**/fixture.wav filter=lfs diff=lfs merge=lfs -text

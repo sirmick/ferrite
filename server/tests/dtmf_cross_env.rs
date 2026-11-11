@@ -107,6 +107,9 @@ mod routes;
 #[path = "../src/radio_memory.rs"]
 #[allow(dead_code)]
 mod radio_memory;
+#[path = "../src/trs.rs"]
+#[allow(dead_code)]
+mod trs;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dtmf_e2e_preset_round_trips_digits_across_cross_env_bridge() {

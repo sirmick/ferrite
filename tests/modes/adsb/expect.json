@@ -1,0 +1,8 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "adsb",
+  "speed": 1,
+  "min_by_kind": {
+    "adsb": 10
+  }
+}

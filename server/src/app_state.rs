@@ -1157,8 +1157,13 @@ impl AppState {
                 .and_then(|p| p.get("cc_hz"))
                 .and_then(serde_json::Value::as_f64)
                 .unwrap_or(0.0);
+            // The talkgroup text the follower's priority rules match.
+            let names = crate::trs::talkgroup_texts(cc_hz);
             if let Err(e) = self
-                .apply_block_params(id, serde_json::json!({ "record_dir": dir }))
+                .apply_block_params(
+                    id,
+                    serde_json::json!({ "record_dir": dir, "tg_text": names }),
+                )
                 .await
             {
                 tracing::warn!(error = %format!("{e:#}"), "trunk: record_dir not set");
@@ -1241,6 +1246,10 @@ impl AppState {
     }
 
     pub fn set_trunk_session(&self, s: Option<TrunkSession>) {
+        // Names come from the system whose control channel this is.
+        if let Some(s) = &s {
+            crate::trs::bind(s.cc_hz);
+        }
         *self
             .inner
             .trunk_session
@@ -2262,7 +2271,7 @@ fn slug_names_doc(slug: &str, doc_name: &str) -> bool {
 ///    `patch` overlaid. Global slug uniqueness (validator D-V4) makes
 ///    the split unambiguous in practice; the first base file that both
 ///    exists and declares the suffix wins.
-fn resolve_preset_doc(dir: &std::path::Path, slug: &str) -> Result<FlowgraphDoc> {
+pub(crate) fn resolve_preset_doc(dir: &std::path::Path, slug: &str) -> Result<FlowgraphDoc> {
     let read = |stem: &str| -> Result<Option<FlowgraphDoc>> {
         let f = dir.join(format!("{stem}.json"));
         match std::fs::read(&f) {

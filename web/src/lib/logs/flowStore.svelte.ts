@@ -182,8 +182,9 @@ export const flow = new FlowStore();
 // The node side now arrives via the store mirror (`flowdiag` kind, folded
 // by the server diag tick at 4 Hz and replicated over the event bus) — no
 // dedicated poll. An effect ingests each new snapshot app-wide: the feed
-// must run regardless of which UI tab is open because `HealthDots`
-// (always visible in the toolbar) depends on `flow.node.lastUpdate`. The
+// must run regardless of which UI tab is open because the connection
+// health (the LOGS tab dot, LOGS → Connection) depends on
+// `flow.node.lastUpdate`. The
 // browser side is still fed straight from the runner via
 // `flow.ingest('browser', …)`. Browser-only guard so SSR / node-vitest
 // doesn't start an effect at import time.

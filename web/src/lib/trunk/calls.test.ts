@@ -52,4 +52,67 @@ describe('foldTrunk', () => {
     expect(mhz(770_831_250)).toBe('770.83125');
     expect(mhz(undefined)).toBe('?');
   });
+
+  it("falls back to dsd-fme's system report when the native one isn't in view", () => {
+    const p = foldTrunk([
+      rec(1, {
+        t: 'dsd',
+        event: 'system',
+        system: { sysid: '5E4', rfss: 1, site_id: 2 },
+        text: 'RFSS[001] SITE [002] SYSID [5E4]',
+      }),
+    ]);
+    expect(p.system).toMatchObject({ sysid: '5E4', rfss: 1, site: 2 });
+    const native = foldTrunk([
+      rec(1, { t: 'dsd', event: 'system', system: { sysid: '5E4', rfss: 1, site_id: 2 } }),
+      rec(2, {
+        t: 'trunk',
+        event: 'system',
+        wacn: 'BEE00',
+        sysid: '5E4',
+        nac: '5E2',
+        rfss: 1,
+        site: 2,
+      }),
+    ]);
+    expect(native.system?.wacn).toBe('BEE00');
+  });
+
+  it('carries directory names, and a listed-encrypted talkgroup reads ENC before its grant says', () => {
+    const p = foldTrunk([
+      rec(1000, {
+        t: 'trunk',
+        event: 'call',
+        tg: 2451,
+        ch: '1',
+        tg_name: 'SJFD Dispatch',
+        tg_group: 'San Jose Fire',
+        tg_desc: 'Fire Dispatch',
+      }),
+      rec(1500, {
+        t: 'trunk',
+        event: 'call',
+        tg: 1551,
+        ch: '2',
+        tg_name: '7 SJPD 1',
+        tg_enc: true,
+      }),
+    ]);
+    const [fire, pd] = p.onAir;
+    expect(fire.name).toBe('SJFD Dispatch');
+    expect(fire.about).toBe('San Jose Fire · Fire Dispatch');
+    expect(fire.enc).toBeUndefined();
+    expect(pd.enc).toBe(true);
+  });
+
+  it('carries the priority tier and lockout from the follower', () => {
+    const p = foldTrunk([
+      rec(1, { t: 'trunk', event: 'call', tg: 2451, ch: '1', tier: 1 }),
+      rec(2, { t: 'trunk', event: 'call', tg: 1820, ch: '2', lockout: true }),
+    ]);
+    expect(p.onAir.map((c) => [c.tier, c.lockout])).toEqual([
+      [1, false],
+      [undefined, true],
+    ]);
+  });
 });

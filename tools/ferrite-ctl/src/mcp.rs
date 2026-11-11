@@ -337,6 +337,9 @@ impl Http {
         );
         let mut opts = MqttOptions::new(id, host, port);
         opts.set_keep_alive(Duration::from_secs(15));
+        // rumqttc's 10 kB default refuses a job record carrying its
+        // window's live decodes (a trunk capture's ran 13 kB).
+        opts.set_max_packet_size(8 * 1024 * 1024, 8 * 1024 * 1024);
         let (client, mut eventloop) = AsyncClient::new(opts, 64);
         let kind = kind.trim_matches('/');
         let topic = format!("ferrite/state/{kind}");
@@ -1075,6 +1078,15 @@ pub struct TrunkArgs {
     /// `start`: take the radio from a running receiver / the analyzer.
     #[serde(default)]
     pub force: bool,
+    /// `start`: follow a site from the trunked-system directory by name
+    /// (substring, e.g. `"loma prieta"`) — its control channels and a
+    /// window over its voice channels — instead of `cc_hz`.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// `start`: the directory system (RadioReference sid) when `site`
+    /// matches in several.
+    #[serde(default)]
+    pub system: Option<String>,
     /// Optional "why" note for the activity transcript.
     #[serde(default)]
     pub note: Option<String>,
@@ -1881,6 +1893,7 @@ impl FerriteServer {
     pub(crate) async fn trunk_op(&self, args: TrunkArgs) -> Result<Value, McpError> {
         match args.action.as_deref().unwrap_or("status") {
             "status" => self.http.get("/api/trunk").await,
+            "systems" => self.http.get("/api/trunk/systems").await,
             "stop" => {
                 self.http
                     .delete("/api/trunk", "trunk-stop", args.note.as_deref())
@@ -1896,6 +1909,7 @@ impl FerriteServer {
                             "antenna": args.antenna, "gain_db": args.gain_db,
                             "force": args.force,
                             "voice": args.voice, "max_carriers": args.max_carriers,
+                            "site": args.site, "system": args.system,
                         }),
                         "trunk-start",
                         args.note.as_deref(),
@@ -1904,7 +1918,7 @@ impl FerriteServer {
                     .await
             }
             other => Err(McpError::invalid_params(
-                format!("trunk action must be start, status or stop (got {other:?})"),
+                format!("trunk action must be start, status, systems or stop (got {other:?})"),
                 None,
             )),
         }
@@ -2971,7 +2985,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Trunk following — a radio-owning mode like the spectrum analyzer: the radio takes a full 9.6 MS/s window over a P25 trunked system and its control channel is decoded natively. `action:\"start\"` with `cc_hz` (the control channel) and `center_hz` (the window's LO; voice channels must fall within ±3.8 MHz of it — default 1 MHz below the CC) enters it, using the station profile's antenna / gain for the CC (overrides: `antenna`, `gain_db`); a running receiver needs `force`. `action:\"status\"` (default) returns `{active, cc_hz, center_hz, window_hz, system:{wacn, sysid, nac, rfss, site}, idens:[channel plan], sites:[adjacent / secondary CCs], calls:[in progress: tg, src, freq_hz, slot (Phase II, 0-based), enc, in_window], recent_calls:[ended, with duration_s], talkgroups:[{tg, calls, airtime_s, enc}]}`. `action:\"stop\"` leaves and restores the receiver preset and source. While active, `tune` / `listen` answer 409 RADIO_BUSY unless forced. Voice: every clear grant inside the window is followed (a DDC + dsd-fme helper per carrier, up to `max_carriers`, Phase II slots routed to their calls); its speech plays on the operator's audio and is saved per call — `recent_calls[].path` (WAV, 8 kHz) and `voiced_s`. `voice:false` = metadata only. Encrypted calls are flagged `enc` and never decoded. Live call records also stream on the `trunk` store kind (`await_events(kind=\"trunk\")`)."
+        description = "Trunk following — a radio-owning mode like the spectrum analyzer: the radio takes a full 9.6 MS/s window over a P25 trunked system and its control channel is decoded natively. `action:\"start\"` with `cc_hz` (the control channel) and `center_hz` (the window's LO; voice channels must fall within ±3.8 MHz of it — default 1 MHz below the CC) enters it, using the station profile's antenna / gain for the CC (overrides: `antenna`, `gain_db`); a running receiver needs `force`. `action:\"status\"` (default) returns `{active, cc_hz, center_hz, window_hz, system:{wacn, sysid, nac, rfss, site}, idens:[channel plan], sites:[adjacent / secondary CCs], calls:[in progress: tg, src, freq_hz, slot (Phase II, 0-based), enc, in_window], recent_calls:[ended, with duration_s], talkgroups:[{tg, calls, airtime_s, enc}]}`. `action:\"stop\"` leaves and restores the receiver preset and source. `action:\"systems\"` lists the trunked-system directory (the operator's RadioReference exports): per system `{sid, p25, followable, bound, talkgroups, agencies, sites:[{name, county, lat, lon, control_hz}]}`; `start` with `site` (a site name substring, plus `system` = sid if ambiguous) follows that site — its listed control channels (the follower hunts to the live one) and a window over its voice channels. Talkgroup / site names on records (`tg_name`, `tg_group`, `site_name`) come from the system whose control channel is followed (`status.directory`). Priority: call / end records carry `tier` (0 emergency, 1, 2, 3 = all else) or `lockout:true`; a better tier interrupts the call playing. The rules are the follower block's params — `param trunk priority_1=<regex> priority_2=<regex> lockout=<regex> play_tier3=false` (case-insensitive, matched against alpha tag | description | tag | agency; defaults: priority_1 `dispatch`, priority_2 ems/fire/police/sheriff/law/medical/hospital/ambulance/rescue). While active, `tune` / `listen` answer 409 RADIO_BUSY unless forced. Voice: every clear grant inside the window is followed (a DDC + dsd-fme helper per carrier, up to `max_carriers`, Phase II slots routed to their calls); its speech plays on the operator's audio and is saved per call — `recent_calls[].path` (WAV, 8 kHz) and `voiced_s`. `voice:false` = metadata only. Encrypted calls are flagged `enc` and never decoded. Live call records also stream on the `trunk` store kind (`await_events(kind=\"trunk\")`)."
     )]
     async fn trunk(
         &self,

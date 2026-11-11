@@ -1,0 +1,38 @@
+{
+  "capture_source": {
+    "params": {
+      "agc": false,
+      "antenna": "Antenna C",
+      "args": "driver=sdrplay,serial=224001D748",
+      "bandwidth_hz": 1536000.0,
+      "center_freq_hz": 14095600.0,
+      "gain_db": 50.0,
+      "record_max_seconds": 3.0,
+      "record_path": "",
+      "sample_rate_hz": 2400000.0,
+      "settings": {
+        "dabnotch_ctrl": "true",
+        "rfnotch_ctrl": "true"
+      }
+    },
+    "type": "SoapySource"
+  },
+  "center_freq_hz": 14095600.0,
+  "decim_factor": 200,
+  "format": "wav-pcm-s16-stereo-iq",
+  "freq_shift_hz": 0.0,
+  "input_rate_hz": 2400000.0,
+  "sample_rate_hz": 12000.0,
+  "source": {
+    "origin": "ferrite-record"
+  },
+  "start_unix_ms": 1794270718043,
+  "file": "fixture.wav",
+  "samples": 1488226,
+  "duration_s": 124.019,
+  "trimmed_from": {
+    "file": "capture.cf32",
+    "start_s": 0.0,
+    "dur_s": 124.019
+  }
+}

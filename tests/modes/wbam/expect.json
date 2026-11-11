@@ -1,0 +1,12 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "wbam",
+  "speed": 2,
+  "transcribe": true,
+  "needs": [
+    "sherpa"
+  ],
+  "min_by_kind": {
+    "transcribe": 1
+  }
+}

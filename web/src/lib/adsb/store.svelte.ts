@@ -90,7 +90,17 @@ const trailsD = $derived.by<MapTrail[]>(() => {
   return out;
 });
 
+// Selection (ICAO / callsign), shared by the map (main pane) and the
+// list (right pane) so picking either highlights the other.
+let selectedS = $state<string | null>(null);
+
 export const adsb = {
+  get selected(): string | null {
+    return selectedS;
+  },
+  set selected(id: string | null) {
+    selectedS = id;
+  },
   get aircraft(): Aircraft[] {
     return aircraftD;
   },
@@ -103,6 +113,7 @@ export const adsb = {
   attach(_client?: unknown, _streamId?: unknown): void {},
   detach(): void {},
   reset(): void {
+    selectedS = null;
     void fetch('/api/state/adsb/reset', { method: 'POST' }).catch(() => {});
   },
 };

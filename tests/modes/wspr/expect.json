@@ -1,0 +1,16 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "wspr",
+  "min_by_kind": {
+    "wspr": 1
+  },
+  "field_values": [
+    {
+      "kind": "wspr",
+      "field": "msg",
+      "values": [
+        "WW0WWV DN70 30"
+      ]
+    }
+  ]
+}

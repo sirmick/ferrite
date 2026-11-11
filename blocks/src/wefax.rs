@@ -54,6 +54,12 @@ const PHASING_STD_MAX: f32 = 0.15;
 const PHASING_MAX_S: f64 = 45.0;
 /// A chart that never sends a stop tone ends after this long.
 const CHART_MAX_S: f64 = 25.0 * 60.0;
+/// Joining mid-chart: seconds of history whose line-period correlation
+/// is checked, the correlation that says "fax lines", and how many
+/// consecutive tone blocks must agree.
+const JOIN_WINDOW_S: f64 = 8.0;
+const JOIN_CORR: f64 = 0.6;
+const JOIN_BLOCKS: u32 = 6;
 /// Rewrite the PNG / emit a progress record every this many rows.
 const PROGRESS_ROWS: usize = 40;
 
@@ -149,6 +155,11 @@ pub struct WefaxDemod {
     /// Leading lines that still look like phasing are skipped up to here
     /// (absolute sample) — phasing outlasts what was buffered at lock.
     skip_until: f64,
+    /// Consecutive blocks with fax-like line correlation while idle.
+    join_run: u32,
+    /// This chart was joined mid-transmission (no start tone / phasing:
+    /// the left edge is a guess, slant nominal).
+    joined: bool,
     path: Option<String>,
     events_out: Vec<u8>,
     health: crate::health::DecodeHealth,
@@ -186,6 +197,8 @@ impl WefaxDemod {
             slant_ppm: 0.0,
             phase_px: 0,
             skip_until: 0.0,
+            join_run: 0,
+            joined: false,
             path: None,
             events_out: Vec::new(),
             health: crate::health::DecodeHealth::new(fs),
@@ -373,6 +386,7 @@ impl WefaxDemod {
             "lines": self.nrows,
             "slant_ppm": (self.slant_ppm * 10.0).round() / 10.0,
             "phase_px": self.phase_px,
+            "joined": self.joined,
             "path": self.path,
         });
         tracing::info!(target: "decoder::wefax", id = %self.id, event, lines = self.nrows, "chart");
@@ -398,6 +412,7 @@ impl WefaxDemod {
         self.slant_ppm = 0.0;
         self.phase_px = 0;
         self.path = None;
+        self.joined = false;
         self.state = State::Start;
         self.record("start");
     }
@@ -464,6 +479,60 @@ impl WefaxDemod {
         let std = self.line_std(a + spl * PULSE_FRAC * 2.0, a + spl);
         matches!((pulse, rest, std), (Some(p), Some(r), Some(sd))
             if sd < PHASING_STD_MAX && (p - r).abs() > 0.5)
+    }
+
+    /// Correlation between the luminance and itself one line later, over
+    /// the last `JOIN_WINDOW_S` — high for fax picture lines (each line
+    /// resembles the one above), ~0 for noise or speech.
+    fn line_corr(&self) -> Option<f64> {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (lag, n) = (
+            self.spl_nominal().round() as u64,
+            (JOIN_WINDOW_S * self.fs) as u64,
+        );
+        let end = self.n_abs;
+        let start = end.checked_sub(n + lag)?;
+        if start < self.lum_start {
+            return None;
+        }
+        let (mut sa, mut sb, mut saa, mut sbb, mut sab) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
+        // Every 4th sample is plenty for a correlation estimate.
+        let mut k = 0u64;
+        let mut cnt = 0.0f64;
+        while k < n {
+            let a = f64::from(self.lum_at(start + k)?);
+            let b = f64::from(self.lum_at(start + k + lag)?);
+            sa += a;
+            sb += b;
+            saa += a * a;
+            sbb += b * b;
+            sab += a * b;
+            cnt += 1.0;
+            k += 4;
+        }
+        let cov = sab / cnt - (sa / cnt) * (sb / cnt);
+        let va = saa / cnt - (sa / cnt).powi(2);
+        let vb = sbb / cnt - (sb / cnt).powi(2);
+        if va < 1e-3 || vb < 1e-3 {
+            return None; // flat: a carrier, not a picture
+        }
+        Some(cov / (va * vb).sqrt())
+    }
+
+    /// Start painting a chart already in progress: nominal line timing,
+    /// the left edge unknown (the UI's shift control fixes it).
+    fn join_chart(&mut self) {
+        self.begin_chart(576.0);
+        self.joined = true;
+        #[allow(clippy::cast_precision_loss)]
+        let line0 = self.n_abs as f64;
+        self.state = State::Image {
+            line0,
+            spl: self.spl_nominal(),
+        };
+        self.skip_until = 0.0;
+        self.next_line = 0;
+        self.record("joined");
     }
 
     fn line_std(&self, a: f64, b: f64) -> Option<f32> {
@@ -626,10 +695,25 @@ impl WefaxDemod {
                 self.lock_phase(from);
             }
         }
-        // Idle: keep only a few seconds of history.
+        // Idle: a chart may already be under way (tuned in late) — join
+        // it once the line structure is unmistakable.
+        if self.state == State::Idle {
+            if self.line_corr().is_some_and(|c| c > JOIN_CORR) {
+                self.join_run += 1;
+            } else {
+                self.join_run = 0;
+            }
+            if self.join_run >= JOIN_BLOCKS {
+                self.join_run = 0;
+                self.join_chart();
+            }
+        } else {
+            self.join_run = 0;
+        }
+        // Idle: keep just enough history for the join check.
         if self.state == State::Idle {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let keep = (5.0 * self.fs) as u64;
+            let keep = ((JOIN_WINDOW_S + 1.0) * self.fs + self.spl_nominal()) as u64;
             self.trim(self.n_abs.saturating_sub(keep));
         }
     }

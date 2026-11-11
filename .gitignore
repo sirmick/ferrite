@@ -109,6 +109,13 @@ blocks/native/sherpa/vendor/sherpa-onnx/build-wasm-simd-asr/
 /samples/calls/
 # Per-mode proof IQ: kept out of git until the storage decision (LFS / assets repo)
 tests/modes/**/*.cf32
-tests/modes/**/*.wav
+tests/modes/**/capture.usb.wav
 tests/modes/wefax/chart-*[0-9].png
 samples/images/
+tests/modes/wefax/hunt/
+tests/modes/wefax/hunt.log
+
+# RadioReference trunked-system exports (premium data, not ours to
+# redistribute) — server/src/trs.rs reads them from here when there is
+# no state dir (normally <state-dir>/trs).
+/trs/

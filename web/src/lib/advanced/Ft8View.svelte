@@ -1,19 +1,13 @@
 <script lang="ts">
-  // Advanced view shared by FT8 / FT4 / WSPR — a decode table beside
-  // a station map (WSJT-X + GridTracker, fused). Mounted in place of
-  // the wide FFT/waterfall column when the operator toggles
-  // "Advanced" and the active preset advertises a `ui:ft8` sink.
-  //
-  // Selection is keyed by callsign so the table and map stay coupled:
-  // click a decode row → its station highlights on the map and the
-  // map recentres nothing (operator-driven pan only); click a
-  // station → its most-recent row highlights and scrolls into view.
+  // Advanced view shared by FT8 / FT4 / WSPR — the station map, in the
+  // main pane. The decode list is its own side-pane view (Ft8ListView);
+  // selection (callsign) is shared through the store, so clicking a row
+  // highlights its station here and clicking a station highlights its
+  // latest row there. The map never recentres on selection.
 
   import { clientControls } from '$lib/control/clientStore.svelte';
-  import { ft8, type FtDecode } from '$lib/ft8/store.svelte';
-  import DecodeTable from '$lib/viz/DecodeTable.svelte';
+  import { ft8 } from '$lib/ft8/store.svelte';
   import StationMap, { type MapStation } from '$lib/viz/StationMap.svelte';
-  import Split from '$lib/layout/Split.svelte';
 
   // Spots come from the always-connected decoder mirror (kinds `ft8` +
   // `wspr`, unioned in the store) — no per-view WS attach.
@@ -23,77 +17,15 @@
     ft8.setHomeGrid(clientControls.get('client.station.grid'));
   });
 
-  // Selection is by callsign — shared between both panes.
-  let selectedCall = $state<string | null>(null);
-
-  // Most-recent row for the selected call drives the table highlight
-  // + scroll-into-view (the map is keyed by callsign directly).
-  let tableSelId = $derived.by(() => {
-    if (!selectedCall) return null;
-    let id: string | null = null;
-    for (const d of ft8.decodes) if (d.de === selectedCall) id = d.id;
-    return id;
-  });
-  function onTableSelect(id: string | null): void {
-    selectedCall = id ? (ft8.decodes.find((d) => d.id === id)?.de ?? null) : null;
-  }
-
   // The only thing that clears the long-lived log. Also drops the
   // current selection so the now-empty table/map aren't left
   // referencing a vanished callsign.
   function onReset(): void {
     ft8.reset();
-    selectedCall = null;
   }
 
-  // Mode is per-session (one preset). Derive it from the stream so
-  // the columns match (WSPR has power/drift + no DX; FT8/FT4 have a
-  // DX call). Default to ft8 until the first decode lands.
+  // Mode is per-session (one preset); WSPR vs FT8/FT4 labels the header.
   let mode = $derived(ft8.decodes.at(-1)?.t ?? 'ft8');
-
-  const hms = (utc: number) => (utc ? new Date(utc * 1000).toISOString().slice(11, 19) : '—');
-  const snr = (d: FtDecode) => (d.snr > 0 ? `+${d.snr}` : `${d.snr}`);
-
-  let columns = $derived([
-    { key: 'utc' as const, label: 'UTC', numeric: true, format: (d: FtDecode) => hms(d.utc) },
-    { key: 'snr' as const, label: 'dB', numeric: true, format: snr },
-    {
-      key: 'dt' as const,
-      label: 'DT',
-      numeric: true,
-      format: (d: FtDecode) => (d.dt === null ? '—' : d.dt.toFixed(1)),
-    },
-    {
-      key: 'freq' as const,
-      label: 'Freq',
-      numeric: true,
-      format: (d: FtDecode) => `${Math.round(d.freq)}`,
-    },
-    { key: 'de' as const, label: 'Call', format: (d: FtDecode) => d.de || '—' },
-    ...(mode === 'wspr'
-      ? [
-          {
-            key: 'pwr' as const,
-            label: 'dBm',
-            numeric: true,
-            format: (d: FtDecode) => (d.pwr === null ? '—' : `${d.pwr}`),
-          },
-          {
-            key: 'drift' as const,
-            label: 'Drift',
-            numeric: true,
-            format: (d: FtDecode) => (d.drift === null ? '—' : `${d.drift}`),
-          },
-        ]
-      : [
-          {
-            key: 'dx' as const,
-            label: 'To',
-            format: (d: FtDecode) => d.dx ?? '—',
-          },
-        ]),
-    { key: 'msg' as const, label: 'Message', format: (d: FtDecode) => d.msg },
-  ]);
 
   // Home marker rides alongside the decoded stations.
   let mapStations = $derived.by<MapStation[]>(() => {
@@ -112,7 +44,8 @@
     <span>
       <span class="rounded-sm bg-sky-900/50 px-1 font-mono text-sky-300">{modeLabel}</span>
       <span class="ml-2 text-[color:var(--color-muted)]">
-        {ft8.decodes.length} decodes · {ft8.stations.length} mapped
+        {ft8.decodes.length} decodes · {ft8.stations.length - ft8.heardOf} heard · {ft8.heardOf}
+        heard-of
       </span>
     </span>
     <span class="flex items-center gap-2">
@@ -136,34 +69,37 @@
     </span>
   </header>
 
-  <div class="min-h-0 flex-1">
-    <Split direction="row" defaultFraction={0.62} storageKey="ferrite.split.advanced-ft8">
-      {#snippet a()}
-        <div class="h-full min-h-0">
-          <DecodeTable
-            {columns}
-            rows={ft8.decodes}
-            selectedId={tableSelId}
-            onselect={onTableSelect}
-            defaultSort={{ key: 'utc', dir: 'desc' }}
-            placeholder="waiting for the next slot…"
-          />
-        </div>
-      {/snippet}
-      {#snippet b()}
-        <div class="h-full min-h-0 border-l border-slate-800">
-          <StationMap
-            stations={mapStations}
-            links={ft8.links}
-            selectedId={selectedCall}
-            onselect={(id) => (selectedCall = id)}
-            storageKey="ferrite.map.ft8"
-            defaultView={{ center: [0, 25], zoom: 1.2 }}
-            autoFitDefault={false}
-          />
-        </div>
-      {/snippet}
-    </Split>
+  <div class="relative min-h-0 flex-1">
+    <!-- What the marks mean: heard directly vs only known as the other
+         end of a QSO (placed by callsign prefix, approximate). -->
+    <div
+      class="pointer-events-none absolute bottom-2 left-2 z-10 flex flex-col gap-0.5 rounded bg-slate-950/80 px-2 py-1 text-[10px] text-slate-300"
+    >
+      <span><span class="mr-1 inline-block h-2 w-2 rounded-full bg-sky-400"></span>heard</span>
+      <span
+        ><span class="mr-1 inline-block h-2 w-2 rounded-full border border-amber-400"
+        ></span>heard-of (prefix, approx.)</span
+      >
+      <span><span class="mr-1 inline-block h-0.5 w-3 bg-blue-500 align-middle"></span>our path</span
+      >
+      <span
+        ><span class="mr-1 inline-block h-0.5 w-3 bg-emerald-400 align-middle"></span>QSO, both
+        heard</span
+      >
+      <span
+        ><span class="mr-1 inline-block w-3 border-t border-dashed border-amber-400 align-middle"
+        ></span>QSO with someone we didn't hear</span
+      >
+    </div>
+    <StationMap
+      stations={mapStations}
+      links={ft8.links}
+      selectedId={ft8.selectedCall}
+      onselect={(id) => (ft8.selectedCall = id)}
+      storageKey="ferrite.map.ft8"
+      defaultView={{ center: [0, 25], zoom: 1.2 }}
+      autoFitDefault={false}
+    />
   </div>
 </div>
 

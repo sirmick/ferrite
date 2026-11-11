@@ -407,11 +407,12 @@ enum Cmd {
     },
     /// Trunk following — a radio-owning mode like the spectrum analyzer
     /// (the `trunk-p25` preset, as the catalog loads it): `trunk start`
-    /// (optionally `<cc> --center X` to override the preset's system),
-    /// `trunk` (status: system, channel plan, calls in progress, recent
-    /// calls), `trunk stop`.
+    /// (optionally `<cc> --center X`, or `--site "loma prieta"` from the
+    /// directory, to override the preset's system), `trunk` (status:
+    /// system, channel plan, calls in progress, recent calls), `trunk
+    /// systems` (the RadioReference directory), `trunk stop`.
     Trunk {
-        /// `start`, `status` (default) or `stop`.
+        /// `start`, `status` (default), `systems` or `stop`.
         #[arg(default_value = "status")]
         action: String,
         /// `start`: override the control channel (`774.20625M`).
@@ -433,6 +434,12 @@ enum Cmd {
         carriers: Option<usize>,
         #[arg(long)]
         force: bool,
+        /// `start`: a directory site by name (substring).
+        #[arg(long)]
+        site: Option<String>,
+        /// `start`: the directory system (RadioReference sid) for `--site`.
+        #[arg(long)]
+        system: Option<String>,
     },
     /// The station profile: grid, callsign and the per-band front-end
     /// table `listen` / `sweep` apply. No flags prints it.
@@ -952,6 +959,70 @@ fn print_text_or_json(v: &Value, json: bool) -> Result<()> {
 
 /// Adapt an op's `McpError` into the CLI's `anyhow` error channel.
 /// Human-readable `trunk` status.
+fn print_trunk_systems(v: &Value) {
+    let txt = |x: &Value| x.as_str().unwrap_or("").to_string();
+    for s in v["systems"].as_array().into_iter().flatten() {
+        let name = txt(&s["name"]);
+        println!(
+            "system {:<6} {} [{}] {}{} · {} talkgroups ({} enc)",
+            txt(&s["sid"]),
+            if name.is_empty() {
+                "(unlisted)".to_string()
+            } else {
+                name
+            },
+            if s["type"].as_str().is_some_and(|t| !t.is_empty()) {
+                txt(&s["type"])
+            } else if s["p25"] == true {
+                "P25".to_string()
+            } else {
+                "not P25".to_string()
+            },
+            if s["followable"] == true {
+                "followable"
+            } else {
+                "names only"
+            },
+            if s["bound"] == true { " · BOUND" } else { "" },
+            s["talkgroups"],
+            s["talkgroups_enc"],
+        );
+        if s["p25"] != true {
+            continue;
+        }
+        for site in s["sites"].as_array().into_iter().flatten() {
+            let ccs: Vec<String> = site["control_hz"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_f64)
+                .map(|f| format!("{:.5}", f / 1e6))
+                .collect();
+            if !ccs.is_empty() {
+                println!(
+                    "    {:<34} {:<15} CC {}",
+                    txt(&site["name"]),
+                    txt(&site["county"]),
+                    ccs.join(" ")
+                );
+            }
+        }
+    }
+    let missing = v["not_downloaded"].as_array().cloned().unwrap_or_default();
+    if !missing.is_empty() {
+        println!("listed in systems.csv, not downloaded:");
+        for m in &missing {
+            println!(
+                "  {:<6} {} [{}] {}",
+                txt(&m["sid"]),
+                txt(&m["name"]),
+                txt(&m["type"]),
+                txt(&m["location"])
+            );
+        }
+    }
+}
+
 fn print_trunk(v: &Value) {
     let mhz = |x: &Value| {
         x.as_f64()
@@ -977,6 +1048,18 @@ fn print_trunk(v: &Value) {
     if sys.is_object() {
         println!("  {}", sys["text"].as_str().unwrap_or(""));
     }
+    if let Some(d) = v["directory"].as_object() {
+        println!(
+            "  names: directory system {} · {}",
+            d["system"].as_str().unwrap_or("?"),
+            d["site"].as_str().unwrap_or("site not announced yet")
+        );
+    }
+    let name = |c: &Value| {
+        c["tg_name"]
+            .as_str()
+            .map_or(String::new(), |n| format!(" {n:<16}"))
+    };
     for i in v["idens"].as_array().into_iter().flatten() {
         println!("  {}", i["text"].as_str().unwrap_or(""));
     }
@@ -984,8 +1067,9 @@ fn print_trunk(v: &Value) {
     println!("calls in progress: {}", calls.len());
     for c in &calls {
         println!(
-            "  TG {:<6} src {:<10} {} MHz{} {}{}",
+            "  TG {:<6}{} src {:<10} {} MHz{} {}{}",
             c["tg"],
+            name(c),
             c["src"].as_u64().map_or("?".to_string(), |s| s.to_string()),
             mhz(&c["freq_hz"]),
             c["slot"]
@@ -1008,8 +1092,9 @@ fn print_trunk(v: &Value) {
         println!("recent calls:");
         for c in &recent {
             println!(
-                "  TG {:<6} {:>5.1} s {} MHz{}{}",
+                "  TG {:<6}{} {:>5.1} s {} MHz{}{}",
                 c["tg"],
+                name(c),
                 c["duration_s"].as_f64().unwrap_or(0.0),
                 mhz(&c["freq_hz"]),
                 if c["enc"].as_bool() == Some(true) {
@@ -1584,7 +1669,10 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             no_voice,
             carriers,
             force,
+            site,
+            system,
         } => {
+            let systems = action == "systems";
             let v = server
                 .trunk_op(mcp::TrunkArgs {
                     action: Some(action),
@@ -1595,11 +1683,16 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     voice: Some(!no_voice),
                     max_carriers: carriers,
                     force,
+                    site,
+                    system,
                     note: None,
                 })
                 .await
                 .map_err(op_err)?;
-            if json {
+            if systems && !json {
+                print_trunk_systems(&v);
+                Ok(())
+            } else if json {
                 emit(&v, json)
             } else {
                 print_trunk(v.get("last").unwrap_or(&v));

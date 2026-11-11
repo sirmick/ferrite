@@ -537,6 +537,9 @@ impl DecoderStore {
                 .unwrap_or_else(|e| e.into_inner())
                 .enrich(kind, &mut data, now_ms());
         }
+        if kind == "trunk" {
+            crate::trs::enrich(&mut data);
+        }
         let policy = policy_for(kind);
         let epoch = self.epoch();
         let ctx = if is_decode_kind(kind) {

@@ -705,4 +705,135 @@ mod tests {
         assert_eq!((n("rssi"), n("rds"), n("fldigi")), (MAX_RECORDS, 1, 3));
         assert_eq!(text["fldigi"], "QRZ");
     }
+
+    /// Every committed per-mode fixture (`tests/modes/<slug>/fixture.wav`
+    /// with its `expect.json`) replayed through the same offline graph
+    /// `decode` builds, checked against what the live run decoded.
+    /// Fixtures are Git LFS: a checkout without `git lfs pull` has pointer
+    /// files, which are skipped. Voice fixtures need the sherpa sidecar
+    /// (`FERRITE_TEST_SHERPA=1`, with it on ws://127.0.0.1:10003).
+    #[test]
+    fn mode_proof_fixtures_replay() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let modes = root.join("tests/modes");
+        let presets = root.join("flowgraphs");
+        let images =
+            std::env::temp_dir().join(format!("ferrite-fixture-images-{}", std::process::id()));
+        let mut ran = Vec::new();
+        let mut failures = Vec::new();
+        let mut dirs: Vec<_> = std::fs::read_dir(&modes)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let Ok(text) = std::fs::read_to_string(dir.join("expect.json")) else {
+                continue;
+            };
+            let slug = dir.file_name().unwrap().to_string_lossy().to_string();
+            let e: Value = serde_json::from_str(&text).unwrap();
+            let fixture = dir.join(e["fixture"].as_str().unwrap_or("fixture.wav"));
+            let size = std::fs::metadata(&fixture).map(|m| m.len()).unwrap_or(0);
+            if size < 1024 {
+                eprintln!("{slug}: fixture missing or an LFS pointer — skipped (git lfs pull)");
+                continue;
+            }
+            let needs_sherpa = e["needs"]
+                .as_array()
+                .is_some_and(|n| n.iter().any(|x| x == "sherpa"));
+            if needs_sherpa && std::env::var_os("FERRITE_TEST_SHERPA").is_none() {
+                eprintln!("{slug}: needs the sherpa sidecar — skipped (FERRITE_TEST_SHERPA=1)");
+                continue;
+            }
+            let name = e["preset"].as_str().unwrap();
+            let preset: FlowgraphDoc = match std::fs::read(presets.join(format!("{name}.json"))) {
+                Ok(b) => serde_json::from_slice(&b).unwrap(),
+                Err(_) => crate::app_state::resolve_preset_doc(&presets, name).unwrap(),
+            };
+            let (center_hz, rate_hz, start_ms) = read_sidecar(&fixture).expect("fixture sidecar");
+            let rec = Recording {
+                label: slug.clone(),
+                path: fixture.clone(),
+                center_hz,
+                rate_hz,
+                start_ms,
+            };
+            let transcribe = e["transcribe"].as_bool().unwrap_or(false);
+            let freq = e["freq_hz"].as_f64().unwrap_or(center_hz);
+            let mut doc = offline_doc(&preset, &rec, freq, transcribe).unwrap();
+            for b in doc.blocks.values_mut() {
+                if b.type_name == "WefaxDemod" {
+                    if let Some(Value::Object(p)) = b.params.as_mut() {
+                        p.insert("image_dir".into(), json!(images.join(&slug)));
+                    }
+                }
+            }
+            let speed = e["speed"].as_f64().unwrap_or(50.0);
+            let drain = if transcribe {
+                DRAIN_AFTER_EOF_TRANSCRIBE
+            } else {
+                DRAIN_AFTER_EOF
+            };
+            let run = run_offline(&doc, rate_hz, speed, drain).unwrap();
+            ran.push(slug.clone());
+            let mut fail = |m: String| failures.push(format!("{slug}: {m}"));
+            let count = |k: &str| run.records.iter().filter(|(kind, _)| kind == k).count();
+            for (k, min) in e["min_by_kind"].as_object().into_iter().flatten() {
+                let (n, min) = (count(k), min.as_u64().unwrap_or(1));
+                if (n as u64) < min {
+                    fail(format!("{k}: {n} records, want ≥ {min}"));
+                }
+            }
+            for (k, wants) in e["text_contains"].as_object().into_iter().flatten() {
+                let text: String = run
+                    .records
+                    .iter()
+                    .filter(|(kind, _)| kind == k)
+                    .filter_map(|(_, d)| d["text"].as_str())
+                    .collect();
+                for w in wants
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if !text.contains(w) {
+                        fail(format!("{k} text lacks {w:?}"));
+                    }
+                }
+            }
+            for fv in e["field_values"].as_array().into_iter().flatten() {
+                let (k, f) = (fv["kind"].as_str().unwrap(), fv["field"].as_str().unwrap());
+                for want in fv["values"].as_array().into_iter().flatten() {
+                    if !run
+                        .records
+                        .iter()
+                        .any(|(kind, d)| kind == k && &d[f] == want)
+                    {
+                        fail(format!("no {k} record with {f} = {want}"));
+                    }
+                }
+            }
+            for fm in e["field_min"].as_array().into_iter().flatten() {
+                let (k, f) = (fm["kind"].as_str().unwrap(), fm["field"].as_str().unwrap());
+                let best = run
+                    .records
+                    .iter()
+                    .filter(|(kind, _)| kind == k)
+                    .filter_map(|(_, d)| d[f].as_f64())
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if best < fm["min"].as_f64().unwrap_or(0.0) {
+                    fail(format!("{k}.{f} reached {best}, want ≥ {}", fm["min"]));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&images);
+        eprintln!("replayed: {}", ran.join(", "));
+        assert!(
+            failures.is_empty(),
+            "fixture mismatches:\n{}",
+            failures.join("\n")
+        );
+    }
 }

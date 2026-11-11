@@ -194,3 +194,25 @@ fn noise_starts_no_chart() {
         .collect();
     assert!(run(&mut block, &noise).is_empty());
 }
+
+/// Tuned in mid-chart: no start tone, no phasing — the decoder joins on
+/// the line structure alone and paints at nominal timing.
+#[test]
+fn joins_a_chart_already_in_progress() {
+    let full = transmission(0.0, 30.0, 120);
+    // Skip the idle carrier, start tone and phasing: begin 10 lines into
+    // the image.
+    let skip = ((2.0 + 5.0 + 30.0) * FS + 10.0 * 4000.0) as usize;
+    let mut block = WefaxDemod::new(WefaxDemodParams::default()).unwrap();
+    let events = run(&mut block, &full[skip..]);
+    let joined = events
+        .iter()
+        .find(|e| e["event"] == "joined")
+        .expect("joined");
+    assert_eq!(joined["joined"], true);
+    let end = events
+        .iter()
+        .find(|e| e["event"] == "end")
+        .expect("ended on the stop tone");
+    assert!(end["lines"].as_u64().unwrap() > 80, "{end}");
+}

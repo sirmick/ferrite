@@ -1,0 +1,13 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "cw",
+  "min_by_kind": {
+    "fldigi": 10
+  },
+  "text_contains": {
+    "fldigi": [
+      "PER WE EK",
+      "TO WALA"
+    ]
+  }
+}
