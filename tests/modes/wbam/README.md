@@ -8,8 +8,14 @@ transcribes offline with `decode --transcribe`.**
 | Station | 810 kHz (KGO, San Francisco) |
 | Antenna | **B** (K-180WLA loop, unamplified), dial 40 — "LF/MW" row; LO 801.6 kHz (DC dodge) |
 | Live (`listen.json`, `transcript.json`) | 60 s, `transcribe on --placement node`: coherent talk-radio speech — "…great care and great doctors…", "…how we can better support other people…", "…a better support system for other people going through it" |
-| Capture | `capture.cf32` — 30 s, 12 kS/s cf32 (360 105 samples, 2.9 MB) |
-| Replay (`decode-transcribe.json`) | `decode wbam --transcribe`: speech — "…get outside laura said anthon i think…". The 30 s captured were weaker audio than the live minute (audio band only ~4 dB over the noise), so copy is rough |
+| Capture | `capture.cf32` — 30 s, 12 kS/s cf32, re-recorded 2026-11-11 03:01 UTC (KGO news) |
+| Replay | `decode wbam --transcribe`: fluent — "…president trump has defended hegseth's leadership… majority leader john thune said in a press conference". The fixture checks for "president" and "congress" |
+
+The first capture (2026-11-10) was only ~4 dB over the noise and passed
+the replay by luck: the ASR sidecar resampled each websocket frame on
+its own, so timing changed what the recogniser heard. With that fixed
+(chunking-independent, anti-aliased) the old clip transcribed nothing
+every run — hence the re-recording.
 
 ## Steps
 
