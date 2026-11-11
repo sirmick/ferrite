@@ -150,14 +150,63 @@ pub struct Ddc {
     sym_hist: VecDeque<Complex<f32>>,
 }
 
-/// Of the calls with speech waiting (`(seq, tg)`), the one to play
-/// after `held`: its talkgroup's first, else the oldest.
+/// Priority tiers: emergency, then `priority_1`, `priority_2`, the rest.
+pub const TIER_EMERGENCY: u8 = 0;
+pub const TIER_REST: u8 = 3;
+/// Matched `lockout`: recorded, never played.
+pub const TIER_LOCKOUT: u8 = u8::MAX;
+
+/// Of the calls with speech waiting (`(seq, tg, tier)`), the one to play
+/// after `held`: the best tier, then the held talkgroup's reply, then the
+/// oldest.
 fn pick_talker(
-    held: Option<(u64, u32)>,
-    waiting: impl Iterator<Item = (u64, u32)>,
-) -> Option<(u64, u32)> {
-    let tg = held.map(|(_, tg)| tg);
-    waiting.min_by_key(|&(seq, t)| (Some(t) != tg, seq))
+    held: Option<(u64, u32, u8)>,
+    waiting: impl Iterator<Item = (u64, u32, u8)>,
+) -> Option<(u64, u32, u8)> {
+    let tg = held.map(|(_, tg, _)| tg);
+    waiting.min_by_key(|&(seq, t, tier)| (tier, Some(t) != tg, seq))
+}
+
+/// The priority rules: regexes over a talkgroup's directory text
+/// (`alpha tag | description | tag | agency`), first match wins.
+#[derive(Default)]
+struct Rules {
+    p1: Option<regex::Regex>,
+    p2: Option<regex::Regex>,
+    lockout: Option<regex::Regex>,
+}
+
+impl Rules {
+    fn compile(p1: &str, p2: &str, lockout: &str) -> Result<Self> {
+        let re = |k: &str, s: &str| -> Result<Option<regex::Regex>> {
+            if s.trim().is_empty() {
+                return Ok(None);
+            }
+            regex::RegexBuilder::new(s)
+                .case_insensitive(true)
+                .build()
+                .map(Some)
+                .map_err(|e| anyhow::anyhow!("{k}: {e}"))
+        };
+        Ok(Self {
+            p1: re("priority_1", p1)?,
+            p2: re("priority_2", p2)?,
+            lockout: re("lockout", lockout)?,
+        })
+    }
+
+    fn tier(&self, text: &str) -> u8 {
+        let hit = |r: &Option<regex::Regex>| r.as_ref().is_some_and(|r| r.is_match(text));
+        if hit(&self.lockout) {
+            TIER_LOCKOUT
+        } else if hit(&self.p1) {
+            1
+        } else if hit(&self.p2) {
+            2
+        } else {
+            TIER_REST
+        }
+    }
 }
 
 /// Root-raised-cosine taps, unit DC gain.
@@ -382,23 +431,41 @@ struct Talk {
     ended: Option<f64>,
     /// Past the jitter buffer.
     primed: bool,
+    /// Priority tier ([`TIER_EMERGENCY`] … [`TIER_REST`], or
+    /// [`TIER_LOCKOUT`]); an emergency call stays one.
+    tier: u8,
+    emergency: bool,
 }
 
 /// `out`: one talker at a time. Two talkgroups summed are
 /// unintelligible, so — like a scanner — it holds the call it plays until
 /// that has been quiet for [`HOLD_SAMPLES`] (an ended call's reply on the
-/// same talkgroup takes over at once), then moves to the oldest call
-/// with speech waiting. The others keep queueing meanwhile.
-#[derive(Default)]
+/// same talkgroup takes over at once), then moves to the best-tier,
+/// oldest call with speech waiting. A call of a better tier interrupts at
+/// once (the interrupted one is dropped from playback, still recorded).
+/// The others keep queueing meanwhile.
 struct Playout {
     talks: BTreeMap<u64, Talk>,
-    /// The talk playing — its `seq` and talkgroup.
-    held: Option<(u64, u32)>,
+    /// The talk playing — its `seq`, talkgroup and tier.
+    held: Option<(u64, u32, u8)>,
     quiet: usize,
+    /// Tier-3 ("all else") calls play; off = only emergency, 1 and 2.
+    play_rest: bool,
+}
+
+impl Default for Playout {
+    fn default() -> Self {
+        Self {
+            talks: BTreeMap::new(),
+            held: None,
+            quiet: 0,
+            play_rest: true,
+        }
+    }
 }
 
 impl Playout {
-    fn open(&mut self, seq: u64, tg: u32, clear: bool) {
+    fn open(&mut self, seq: u64, tg: u32, clear: bool, tier: u8) {
         self.talks.insert(
             seq,
             Talk {
@@ -407,8 +474,56 @@ impl Playout {
                 clear,
                 ended: None,
                 primed: false,
+                tier,
+                emergency: tier == TIER_EMERGENCY,
             },
         );
+    }
+
+    /// The rules changed: re-tier every talk (emergencies stay).
+    fn retier(&mut self, tier_of: impl Fn(u32) -> u8) {
+        for t in self.talks.values_mut().filter(|t| !t.emergency) {
+            t.tier = tier_of(t.tg);
+        }
+        if let Some((seq, _, tier)) = &mut self.held {
+            if let Some(t) = self.talks.get(seq) {
+                *tier = t.tier;
+            }
+        }
+    }
+
+    fn playable(&self, t: &Talk) -> bool {
+        t.clear && t.tier != TIER_LOCKOUT && (t.tier < TIER_REST || self.play_rest)
+    }
+
+    /// Speech waiting from a talk that may play: `(seq, tg, tier)`.
+    fn ready(&self) -> impl Iterator<Item = (u64, u32, u8)> + '_ {
+        self.talks
+            .iter()
+            .filter(|(_, t)| self.playable(t) && !t.buf.is_empty())
+            .map(|(&seq, t)| (seq, t.tg, t.tier))
+    }
+
+    /// A better tier waiting interrupts the held talk (dropped from
+    /// playback; its call still records).
+    fn preempt(&mut self) {
+        let Some((seq, _, tier)) = self.held else {
+            return;
+        };
+        let held_ok = self.talks.get(&seq).is_some_and(|t| self.playable(t));
+        let held_tier = if held_ok { tier } else { u8::MAX };
+        let Some(next) = self
+            .ready()
+            .filter(|&(s, _, t)| s != seq && t < held_tier)
+            .min_by_key(|&(s, _, t)| (t, s))
+        else {
+            return;
+        };
+        if held_ok {
+            self.talks.remove(&seq);
+        }
+        self.held = Some(next);
+        self.quiet = 0;
     }
 
     fn push(&mut self, seq: u64, samples: &[f32]) {
@@ -456,6 +571,7 @@ impl Playout {
     }
 
     fn play(&mut self, dst: &mut [f32]) {
+        self.preempt();
         for d in dst.iter_mut() {
             *d = match self.next_sample() {
                 Some(v) => v,
@@ -468,8 +584,12 @@ impl Playout {
 
     /// One sample from the held talk, if it has one to give.
     fn next_sample(&mut self) -> Option<f32> {
-        let t = self.held.and_then(|(seq, _)| self.talks.get_mut(&seq))?;
-        if t.clear && !t.primed && (t.buf.len() >= PREBUFFER || t.ended.is_some()) {
+        let seq = self.held?.0;
+        if !self.talks.get(&seq).is_some_and(|t| self.playable(t)) {
+            return None;
+        }
+        let t = self.talks.get_mut(&seq)?;
+        if !t.primed && (t.buf.len() >= PREBUFFER || t.ended.is_some()) {
             t.primed = true;
         }
         if !t.primed {
@@ -488,20 +608,17 @@ impl Playout {
     /// done or the hold ran out. `true` = moved.
     fn reselect(&mut self) -> bool {
         self.quiet = self.quiet.saturating_add(1);
-        let held_tg = self.held.map(|(_, tg)| tg);
-        let gone = self.held.is_none_or(|(seq, _)| {
+        let held_tg = self.held.map(|(_, tg, _)| tg);
+        let gone = self.held.is_none_or(|(seq, _, _)| {
             self.talks
                 .get(&seq)
-                .is_none_or(|t| t.ended.is_some() && t.buf.is_empty())
+                .is_none_or(|t| !self.playable(t) || (t.ended.is_some() && t.buf.is_empty()))
         });
         if !gone && self.quiet < HOLD_SAMPLES {
             return false;
         }
-        let ready = self
-            .talks
-            .iter()
-            .filter(|(&seq, t)| t.clear && !t.buf.is_empty() && Some(seq) != self.held.map(|h| h.0))
-            .map(|(&seq, t)| (seq, t.tg));
+        let held_seq = self.held.map(|h| h.0);
+        let ready = self.ready().filter(|&(seq, _, _)| Some(seq) != held_seq);
         let Some(next) = pick_talker(self.held, ready) else {
             return false;
         };
@@ -547,7 +664,19 @@ pub struct P25TrunkParams {
     /// The site's control-channel candidates, Hz (live): while `cc_hz`
     /// decodes nothing for [`CC_HUNT_S`], move to the next.
     pub cc_hunt_hz: Vec<f64>,
+    /// Priority rules (live): case-insensitive regexes over a talkgroup's
+    /// directory text — first match wins; empty = unused.
+    pub priority_1: String,
+    pub priority_2: String,
+    pub lockout: String,
+    /// Tier 3 ("all else") plays.
+    pub play_tier3: bool,
 }
+
+/// Defaults: dispatch first, then the public-safety services.
+pub const DEFAULT_PRIORITY_1: &str = "dispatch";
+pub const DEFAULT_PRIORITY_2: &str =
+    r"\b(ems|fire|police|sheriff|law|medical|hospital|ambulance|rescue)\b";
 
 impl Default for P25TrunkParams {
     fn default() -> Self {
@@ -559,6 +688,10 @@ impl Default for P25TrunkParams {
             record_dir: String::new(),
             helper_path: String::new(),
             cc_hunt_hz: Vec::new(),
+            priority_1: DEFAULT_PRIORITY_1.into(),
+            priority_2: DEFAULT_PRIORITY_2.into(),
+            lockout: String::new(),
+            play_tier3: true,
         }
     }
 }
@@ -604,6 +737,11 @@ pub struct P25Trunk {
     /// Good TSBKs seen so far, and when the count last rose (block time).
     cc_ok: u64,
     cc_ok_at: f64,
+    rules: Rules,
+    /// Each talkgroup's directory text (`tg_text`, pushed by the daemon
+    /// for the system it bound), and the tiers worked out from it.
+    tg_text: std::collections::HashMap<u32, String>,
+    tiers: std::collections::HashMap<u32, u8>,
 }
 
 /// Carrier key: the frequency to the Hz.
@@ -619,6 +757,11 @@ impl P25Trunk {
         // the DDC once it is.
         let cc = Ddc::with_detector(params.input_rate_hz, 0.0, CC_DETECTOR)?;
         let dec = P25ControlDecoder::new(cc.out_rate_hz(), false);
+        let rules = Rules::compile(&params.priority_1, &params.priority_2, &params.lockout)?;
+        let playout = Playout {
+            play_rest: params.play_tier3,
+            ..Playout::default()
+        };
         Ok(Self {
             params,
             lo_hz: 0.0,
@@ -634,10 +777,35 @@ impl P25Trunk {
             stats: Stats::default(),
             last_verdict: None,
             call_seq: 0,
-            playout: Playout::default(),
+            playout,
             cc_ok: 0,
             cc_ok_at: 0.0,
+            rules,
+            tg_text: std::collections::HashMap::new(),
+            tiers: std::collections::HashMap::new(),
         })
+    }
+
+    /// A talkgroup's tier by the rules ([`TIER_REST`] when the directory
+    /// doesn't know it).
+    fn tier_of(&mut self, tg: u32) -> u8 {
+        if let Some(&t) = self.tiers.get(&tg) {
+            return t;
+        }
+        let t = self
+            .tg_text
+            .get(&tg)
+            .map_or(TIER_REST, |text| self.rules.tier(text));
+        self.tiers.insert(tg, t);
+        t
+    }
+
+    /// Rules or names changed: forget the tiers and re-tier the queue.
+    fn rules_changed(&mut self) {
+        self.tiers.clear();
+        let (rules, text) = (&self.rules, &self.tg_text);
+        self.playout
+            .retier(|tg| text.get(&tg).map_or(TIER_REST, |t| rules.tier(t)));
     }
 
     /// The input's centre frequency (the LO), from the runtime's port
@@ -814,6 +982,11 @@ impl P25Trunk {
         let wav = self.open_wav(tg);
         self.call_seq += 1;
         let seq = self.call_seq;
+        let tier = if e.emergency == Some(true) {
+            TIER_EMERGENCY
+        } else {
+            self.tier_of(tg)
+        };
         let Some(c) = self.carriers.get_mut(&k) else {
             return;
         };
@@ -823,7 +996,7 @@ impl P25Trunk {
             self.playout
                 .end(old.seq, self.samples as f64 / self.params.input_rate_hz);
         }
-        self.playout.open(seq, tg, e.enc == Some(false));
+        self.playout.open(seq, tg, e.enc == Some(false), tier);
         c.calls[slot] = Some(CallAudio {
             tg,
             seq,
@@ -892,6 +1065,16 @@ impl P25Trunk {
 
     fn handle(&mut self, mut e: TrunkEvent) {
         let mut extra = serde_json::Map::new();
+        // The call's priority tier, for the calls pane and the AI.
+        if let (Some(tg), "call" | "end", false) = (e.tg, e.event, e.kind == Some("private")) {
+            match self.tier_of(tg) {
+                _ if e.emergency == Some(true) => {
+                    extra.insert("tier".into(), json!(TIER_EMERGENCY))
+                }
+                TIER_LOCKOUT => extra.insert("lockout".into(), json!(true)),
+                t => extra.insert("tier".into(), json!(t)),
+            };
+        }
         if self.params.voice {
             match e.event {
                 "call" => self.open_call(&e),
@@ -1053,6 +1236,38 @@ impl Block for P25Trunk {
                     reconfig_scope: ReconfigureScope::SelfBlock,
                     ai_notes: "Off = control channel only (calls as metadata).",
                 },
+                ParamSpec {
+                    key: "priority_1",
+                    label: "Priority 1 (regex)",
+                    kind: ParamKind::Text {
+                        default: DEFAULT_PRIORITY_1,
+                    },
+                    reconfig_scope: ReconfigureScope::SelfBlock,
+                    ai_notes: "Talkgroups whose directory text (alpha tag | description | tag | agency, from the RadioReference export) matches this case-insensitive regex are tier 1: they interrupt tiers 2–3 at once. Only emergency calls beat them.",
+                },
+                ParamSpec {
+                    key: "priority_2",
+                    label: "Priority 2 (regex)",
+                    kind: ParamKind::Text {
+                        default: DEFAULT_PRIORITY_2,
+                    },
+                    reconfig_scope: ReconfigureScope::SelfBlock,
+                    ai_notes: "Tier 2 regex (checked after priority_1 and lockout). Everything else — and talkgroups the directory doesn't know — is tier 3. Use \\b word boundaries: a bare `ems` matches \"systems\".",
+                },
+                ParamSpec {
+                    key: "lockout",
+                    label: "Lockout (regex)",
+                    kind: ParamKind::Text { default: "" },
+                    reconfig_scope: ReconfigureScope::SelfBlock,
+                    ai_notes: "Matching talkgroups are recorded but never played (checked first). Empty = none. E.g. `\\b(training|trng|test)\\b`.",
+                },
+                ParamSpec {
+                    key: "play_tier3",
+                    label: "Play tier 3",
+                    kind: ParamKind::Toggle { default: true },
+                    reconfig_scope: ReconfigureScope::SelfBlock,
+                    ai_notes: "Off = only emergency, tier 1 and tier 2 calls play (tier 3 is still recorded).",
+                },
             ],
             ai_notes: "Trunk follower: P25 Phase 1 control channel (native) + voice on every clear grant inside the window (dsd-fme per carrier; Phase II slots routed to their calls). Emits `ui:trunk` records (system / iden / site / call / end — `end` carries `voiced_s` and the WAV `path`), dsd-fme call / voice records tagged `carrier_hz`, and 8 kHz speech on `out` — one talker at a time (held until 1.5 s quiet, the same talkgroup's reply first). Health: `afc_hz` / `afc_ppm` (radio frequency error learnt off the control channel), `tsbk_bad_cum` vs `tsbk_ok_cum` (control-channel quality).",
         }
@@ -1121,6 +1336,29 @@ impl Block for P25Trunk {
                     }
                 }
                 ("record_dir", Value::String(s)) => self.params.record_dir.clone_from(s),
+                ("priority_1" | "priority_2" | "lockout", Value::String(v)) => {
+                    let mut p = self.params.clone();
+                    match k.as_str() {
+                        "priority_1" => p.priority_1.clone_from(v),
+                        "priority_2" => p.priority_2.clone_from(v),
+                        _ => p.lockout.clone_from(v),
+                    }
+                    // A bad regex is refused; the old rules stay.
+                    self.rules = Rules::compile(&p.priority_1, &p.priority_2, &p.lockout)?;
+                    self.params = p;
+                    self.rules_changed();
+                }
+                ("play_tier3", Value::Bool(b)) => {
+                    self.params.play_tier3 = *b;
+                    self.playout.play_rest = *b;
+                }
+                ("tg_text", Value::Object(m)) => {
+                    self.tg_text = m
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
+                        .collect();
+                    self.rules_changed();
+                }
                 ("cc_hunt_hz", Value::Array(a)) => {
                     self.params.cc_hunt_hz = a.iter().filter_map(Value::as_f64).collect();
                     self.cc_ok_at = self.now_s();
@@ -1216,6 +1454,13 @@ impl Block for P25Trunk {
             "tsbk_bad_cum": f.tsbk_bad,
             "cc_hunt_hz": self.params.cc_hunt_hz,
             "cc_hunts_cum": s.cc_hunts,
+            "named_talkgroups": self.tg_text.len(),
+            "talkgroups_by_tier": {
+                "1": self.tiers.values().filter(|&&t| t == 1).count(),
+                "2": self.tiers.values().filter(|&&t| t == 2).count(),
+                "3": self.tiers.values().filter(|&&t| t == TIER_REST).count(),
+                "lockout": self.tiers.values().filter(|&&t| t == TIER_LOCKOUT).count(),
+            },
             "calls_cum": self.dec.tracker.stats.calls,
             "carriers": self.carriers.len(),
             "voice_calls": calls,
@@ -1426,18 +1671,24 @@ mod tests {
     }
 
     #[test]
-    fn out_moves_to_the_held_talkgroups_reply_before_an_older_call() {
-        let waiting = [(3, 2451), (5, 4777), (7, 2801)];
-        assert_eq!(pick_talker(None, waiting.into_iter()), Some((3, 2451)));
+    fn out_moves_to_the_best_tier_then_the_held_talkgroups_reply() {
+        let waiting = [(3, 2451, 3), (5, 4777, 3), (7, 2801, 3)];
+        assert_eq!(pick_talker(None, waiting.into_iter()), Some((3, 2451, 3)));
         assert_eq!(
-            pick_talker(Some((2, 4777)), waiting.into_iter()),
-            Some((5, 4777))
+            pick_talker(Some((2, 4777, 3)), waiting.into_iter()),
+            Some((5, 4777, 3))
         );
         assert_eq!(
-            pick_talker(Some((2, 1)), waiting.into_iter()),
-            Some((3, 2451))
+            pick_talker(Some((2, 1, 3)), waiting.into_iter()),
+            Some((3, 2451, 3))
         );
-        assert_eq!(pick_talker(Some((2, 1)), std::iter::empty()), None);
+        assert_eq!(pick_talker(Some((2, 1, 3)), std::iter::empty()), None);
+        // A better tier beats the held talkgroup's reply.
+        let mixed = [(5, 4777, 3), (9, 2801, 1)];
+        assert_eq!(
+            pick_talker(Some((2, 4777, 3)), mixed.into_iter()),
+            Some((9, 2801, 1))
+        );
     }
 
     /// `n` samples of `out`, as (non-silent count, first non-silent value).
@@ -1450,7 +1701,7 @@ mod tests {
     #[test]
     fn playout_waits_for_its_jitter_buffer_then_plays_through() {
         let mut p = Playout::default();
-        p.open(1, 2451, true);
+        p.open(1, 2451, true, TIER_REST);
         p.push(1, &[0.5; 1_000]);
         assert!(
             take(&mut p, 500).iter().all(|&v| v == 0.0),
@@ -1464,9 +1715,9 @@ mod tests {
     #[test]
     fn playout_holds_a_talker_and_hands_over_to_its_reply_first() {
         let mut p = Playout::default();
-        p.open(1, 100, true);
+        p.open(1, 100, true, TIER_REST);
         p.push(1, &[0.1; PREBUFFER]);
-        p.open(2, 200, true);
+        p.open(2, 200, true, TIER_REST);
         p.push(2, &[0.2; PREBUFFER]);
         let out = take(&mut p, PREBUFFER);
         assert!(
@@ -1475,7 +1726,7 @@ mod tests {
         );
         // Talk 1 ends; talkgroup 100's reply (talk 3) beats the waiting 200.
         p.end(1, 0.0);
-        p.open(3, 100, true);
+        p.open(3, 100, true, TIER_REST);
         p.push(3, &[0.3; PREBUFFER]);
         let out = take(&mut p, 100);
         assert!(
@@ -1498,7 +1749,7 @@ mod tests {
     #[test]
     fn playout_plays_a_late_confirmed_call_from_its_start_and_drops_ciphertext() {
         let mut p = Playout::default();
-        p.open(1, 100, false);
+        p.open(1, 100, false, TIER_REST);
         p.push(1, &[0.4; PREBUFFER]);
         assert!(
             take(&mut p, 100).iter().all(|&v| v == 0.0),
@@ -1506,7 +1757,7 @@ mod tests {
         );
         p.set_clear(1);
         assert_eq!(take(&mut p, 2)[1], 0.4);
-        p.open(2, 200, false);
+        p.open(2, 200, false, TIER_REST);
         p.push(2, &[0.9; PREBUFFER]);
         p.drop_talk(2);
         p.end(1, 0.0);
@@ -1517,7 +1768,7 @@ mod tests {
     #[test]
     fn playout_keeps_an_ended_talk_for_the_helpers_late_speech() {
         let mut p = Playout::default();
-        p.open(1, 100, true);
+        p.open(1, 100, true, TIER_REST);
         p.end(1, 10.0);
         p.gc(10.5);
         p.push(1, &[0.6; 800]);
@@ -1561,5 +1812,148 @@ mod tests {
         step(&mut t, 3.5);
         assert_eq!(t.params.cc_hz, 771_780_000.0, "wraps around");
         assert_eq!(t.stats.cc_hunts, 2);
+    }
+
+    fn text(alpha: &str, desc: &str, tag: &str, group: &str) -> String {
+        format!("{alpha} | {desc} | {tag} | {group}")
+    }
+
+    #[test]
+    fn the_default_rules_put_dispatch_first_and_public_safety_second() {
+        let r = Rules::compile(
+            DEFAULT_PRIORITY_1,
+            DEFAULT_PRIORITY_2,
+            r"\b(training|trng)\b",
+        )
+        .unwrap();
+        let t = |a, d, g, c| r.tier(&text(a, d, g, c));
+        assert_eq!(
+            t(
+                "SJFD Dispatch",
+                "Fire Dispatch",
+                "Fire Dispatch",
+                "San Jose Fire"
+            ),
+            1
+        );
+        assert_eq!(
+            t(
+                "EMS DISP",
+                "EMS Dispatch",
+                "EMS Dispatch",
+                "Santa Clara County EMS"
+            ),
+            1
+        );
+        assert_eq!(
+            t(
+                "MTV FD CMD51",
+                "Fire Command 51",
+                "Fire-Tac",
+                "Mountain View"
+            ),
+            2
+        );
+        assert_eq!(t("BPD Main", "Police Main", "Law Tac", "Police"), 2);
+        assert_eq!(
+            t(
+                "HOSPITAL GSH",
+                "Good Samaritan Hospital",
+                "Hospital",
+                "Hospitals"
+            ),
+            2
+        );
+        assert_eq!(
+            t("SCVTA Bus 1", "Bus Voice 1", "Transportation", "VTA"),
+            TIER_REST
+        );
+        // Word boundaries: "systems" is not EMS.
+        assert_eq!(
+            t("COC TECH", "Radio systems", "Public Works", "County"),
+            TIER_REST
+        );
+        // Lockout is checked first.
+        assert_eq!(
+            t(
+                "SJFD Training 1",
+                "Fire Training 1",
+                "Fire-Talk",
+                "San Jose Fire"
+            ),
+            TIER_LOCKOUT
+        );
+        assert!(Rules::compile("(", "", "").is_err());
+    }
+
+    #[test]
+    fn a_better_tier_interrupts_and_the_interrupted_call_is_dropped() {
+        let mut p = Playout::default();
+        p.open(1, 4777, true, TIER_REST);
+        p.push(1, &[0.3; PREBUFFER * 2]);
+        assert!(take(&mut p, 100)
+            .iter()
+            .skip(1)
+            .all(|&v| (v - 0.3).abs() < 1e-6));
+        p.open(2, 2451, true, 1);
+        p.push(2, &[0.1; PREBUFFER]);
+        let out = take(&mut p, 10);
+        assert!(
+            out.iter().all(|&v| (v - 0.1).abs() < 1e-6),
+            "tier 1 at once: {out:?}"
+        );
+        assert!(
+            !p.talks.contains_key(&1),
+            "the interrupted call is dropped from playback"
+        );
+        // An emergency beats tier 1.
+        p.open(3, 1558, true, TIER_EMERGENCY);
+        p.push(3, &[0.9; PREBUFFER]);
+        assert_eq!(take(&mut p, 2)[0], 0.9);
+    }
+
+    #[test]
+    fn lockout_never_plays_and_tier_three_can_be_muted() {
+        let mut p = Playout::default();
+        p.open(1, 100, true, TIER_LOCKOUT);
+        p.push(1, &[0.5; PREBUFFER]);
+        p.end(1, 0.0);
+        assert!(take(&mut p, PREBUFFER + 10).iter().all(|&v| v == 0.0));
+        p.play_rest = false;
+        p.open(2, 200, true, TIER_REST);
+        p.push(2, &[0.5; PREBUFFER]);
+        assert!(
+            take(&mut p, PREBUFFER + 10).iter().all(|&v| v == 0.0),
+            "tier 3 muted"
+        );
+        p.play_rest = true;
+        assert!(
+            take(&mut p, 10).iter().skip(1).all(|&v| v == 0.5),
+            "unmuted: it plays"
+        );
+    }
+
+    #[test]
+    fn rules_and_names_apply_live_and_a_bad_regex_is_refused() {
+        let mut t = P25Trunk::new(P25TrunkParams::default()).unwrap();
+        t.apply_live_params(&json!({"tg_text": {
+            "2451": text("SJFD Dispatch", "Fire Dispatch", "Fire Dispatch", "San Jose Fire"),
+            "4777": text("SCVTA LR 1", "Light Rail 1", "Transportation", "VTA"),
+        }}))
+        .unwrap();
+        assert_eq!(
+            (t.tier_of(2451), t.tier_of(4777), t.tier_of(9999)),
+            (1, TIER_REST, TIER_REST)
+        );
+        t.apply_live_params(&json!({"priority_2": "light rail"}))
+            .unwrap();
+        assert_eq!(t.tier_of(4777), 2);
+        assert!(t
+            .apply_live_params(&json!({"priority_1": "(unclosed"}))
+            .is_err());
+        assert_eq!(t.tier_of(2451), 1, "the old rules stay");
+        t.apply_live_params(&json!({"lockout": "dispatch"}))
+            .unwrap();
+        assert_eq!(t.tier_of(2451), TIER_LOCKOUT);
     }
 }

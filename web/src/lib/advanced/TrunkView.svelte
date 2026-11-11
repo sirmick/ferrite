@@ -39,6 +39,14 @@
   const tgTitle = (c: Call) =>
     [`${c.kind === 'private' ? 'unit' : 'TG'} ${c.tg}`, c.about].filter(Boolean).join(' — ');
 
+  /** Priority chip: P1 / P2 (tier 3 has none), LOCK for a lockout. */
+  function prio(c: Call): { text: string; cls: string } | null {
+    if (c.lockout) return { text: 'LOCK', cls: 'bg-slate-800 text-slate-400' };
+    if (c.tier === 1) return { text: 'P1', cls: 'bg-amber-900/60 text-amber-300' };
+    if (c.tier === 2) return { text: 'P2', cls: 'bg-sky-900/60 text-sky-300' };
+    return null;
+  }
+
   function badge(c: Call): { text: string; cls: string } {
     if (c.enc === true) return { text: 'ENC', cls: 'text-rose-400' };
     if (c.enc === false || c.voice === 'clear') return { text: 'CLEAR', cls: 'text-emerald-400' };
@@ -91,10 +99,14 @@
     </div>
     {#each picture.onAir as c (c.key)}
       {@const b = badge(c)}
+      {@const pr = prio(c)}
       <div
         class="flex gap-2 border-l-[3px] px-2 py-px text-slate-200"
         style:border-color={groupColour(String(c.tg))}
       >
+        <span class="w-8 shrink-0 text-center"
+          >{#if pr}<span class="rounded-sm px-1 text-[9px] {pr.cls}">{pr.text}</span>{/if}</span
+        >
         <span
           class="w-32 shrink-0 truncate"
           style:color={groupColour(String(c.tg))}
@@ -120,6 +132,7 @@
     </div>
     {#each picture.recent as c (`${c.key}/${c.endedMs}`)}
       {@const b = badge(c)}
+      {@const pr = prio(c)}
       <div
         class="flex gap-2 border-l-[3px] px-2 py-px"
         class:text-slate-300={c.voice === 'clear'}
@@ -127,6 +140,9 @@
         style:border-color={groupColour(String(c.tg))}
       >
         <span class="shrink-0 text-slate-600">{hms(c.endedMs ?? c.startedMs)}</span>
+        <span class="w-8 shrink-0 text-center"
+          >{#if pr}<span class="rounded-sm px-1 text-[9px] {pr.cls}">{pr.text}</span>{/if}</span
+        >
         <span
           class="w-32 shrink-0 truncate"
           style:color={groupColour(String(c.tg))}

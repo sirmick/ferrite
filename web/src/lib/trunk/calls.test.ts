@@ -104,4 +104,15 @@ describe('foldTrunk', () => {
     expect(fire.enc).toBeUndefined();
     expect(pd.enc).toBe(true);
   });
+
+  it('carries the priority tier and lockout from the follower', () => {
+    const p = foldTrunk([
+      rec(1, { t: 'trunk', event: 'call', tg: 2451, ch: '1', tier: 1 }),
+      rec(2, { t: 'trunk', event: 'call', tg: 1820, ch: '2', lockout: true }),
+    ]);
+    expect(p.onAir.map((c) => [c.tier, c.lockout])).toEqual([
+      [1, false],
+      [undefined, true],
+    ]);
+  });
 });

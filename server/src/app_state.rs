@@ -1157,8 +1157,13 @@ impl AppState {
                 .and_then(|p| p.get("cc_hz"))
                 .and_then(serde_json::Value::as_f64)
                 .unwrap_or(0.0);
+            // The talkgroup text the follower's priority rules match.
+            let names = crate::trs::talkgroup_texts(cc_hz);
             if let Err(e) = self
-                .apply_block_params(id, serde_json::json!({ "record_dir": dir }))
+                .apply_block_params(
+                    id,
+                    serde_json::json!({ "record_dir": dir, "tg_text": names }),
+                )
                 .await
             {
                 tracing::warn!(error = %format!("{e:#}"), "trunk: record_dir not set");

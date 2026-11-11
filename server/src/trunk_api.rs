@@ -276,6 +276,8 @@ pub async fn post_trunk(
         follow.insert("cc_hz".into(), json!(cc));
     }
     follow.insert("cc_hunt_hz".into(), json!(hunt));
+    // The (possibly new) system's talkgroups, for the priority rules.
+    follow.insert("tg_text".into(), crate::trs::talkgroup_texts(cc));
     if let Some(v) = req.voice {
         follow.insert("voice".into(), json!(v));
     }

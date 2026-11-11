@@ -150,6 +150,30 @@ pub fn talkgroup(tg: u32) -> Option<&'static Talkgroup> {
     directory()?.talkgroup(bound().as_deref(), tg)
 }
 
+/// The talkgroup text the follower's priority rules match
+/// (`{"2451": "SJFD Dispatch | Fire Dispatch | Fire Dispatch | San Jose
+/// Fire"}`), for the system whose control channel is `cc_hz`; empty when
+/// the directory doesn't know it.
+pub fn talkgroup_texts(cc_hz: f64) -> Value {
+    let Some((sys, _)) = directory().and_then(|d| d.by_cc(cc_hz)) else {
+        return json!({});
+    };
+    let m: serde_json::Map<String, Value> = sys
+        .talkgroups
+        .iter()
+        .map(|(tg, t)| {
+            (
+                tg.to_string(),
+                json!(format!(
+                    "{} | {} | {} | {}",
+                    t.alpha, t.desc, t.tag, t.group
+                )),
+            )
+        })
+        .collect();
+    Value::Object(m)
+}
+
 /// Stamp names onto one `trunk`-kind record (see the module docs).
 pub fn enrich(data: &mut Value) {
     if let Some(d) = directory() {

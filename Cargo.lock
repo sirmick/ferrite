@@ -748,6 +748,7 @@ dependencies = [
  "num-complex",
  "png",
  "postcard",
+ "regex",
  "rustfft",
  "serde",
  "serde-wasm-bindgen",

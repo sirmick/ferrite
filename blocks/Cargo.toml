@@ -63,6 +63,7 @@ fldigi   = ["dep:ferrite-fldigi"]
 vocoder  = ["dep:ferrite-mbelib"]
 
 [dependencies]
+regex       = "1"
 anyhow                = "1"
 ferrite-blocks-macros = { path = "../blocks-macros", version     = "0.10.0" }
 # SDRplay LNA attenuation ladders for the source readback (an LNA state

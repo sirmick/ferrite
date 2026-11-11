@@ -32,6 +32,10 @@ export interface TrunkRecord {
   /** Listed encrypted in the directory. */
   tg_enc?: boolean;
   site_name?: string;
+  /** Priority tier from the follower's rules: 0 emergency, 1, 2, 3 (all
+   *  else); `lockout` = recorded, never played. */
+  tier?: number;
+  lockout?: boolean;
   /** dsd-fme's own system report (`t: 'dsd'`, `event: 'system'`). */
   system?: { sysid?: string; rfss?: number; site_id?: number };
 }
@@ -50,6 +54,8 @@ export interface Call {
    * directory knows the talkgroup. */
   name?: string;
   about?: string;
+  tier?: number;
+  lockout: boolean;
   src?: number;
   freqHz?: number;
   /** 1-based TDMA slot, for display. */
@@ -83,6 +89,8 @@ function base(d: TrunkRecord, atMs: number): Call {
     tg: d.tg ?? 0,
     name: d.tg_name,
     about: [d.tg_group, d.tg_desc, d.tg_tag].filter(Boolean).join(' · ') || undefined,
+    tier: d.tier,
+    lockout: d.lockout === true,
     src: d.src,
     freqHz: d.freq_hz,
     slot: d.slot === undefined ? undefined : d.slot + 1,
