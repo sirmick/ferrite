@@ -60,6 +60,7 @@ mod source_policy;
 mod station;
 mod store_persist;
 mod sweep_api;
+mod transcript_log;
 mod trs;
 mod trunk_api;
 mod view_bridge;
@@ -645,6 +646,15 @@ async fn main() -> Result<()> {
     radio_memory::spawn_restore(state_for_save.clone());
     // Trunk calls → Parakeet transcripts (`trunk_text`).
     call_transcribe::spawn(state_for_save.decoder_store());
+    // Every transcript (live voice + trunk calls) → <captures>/transcripts.
+    transcript_log::spawn(
+        &state_for_save.decoder_store(),
+        transcript_log::dir(
+            state_for_save
+                .captures_dir()
+                .unwrap_or_else(|| std::path::Path::new("/tmp/ferrite-captures")),
+        ),
+    );
     // On SIGINT/SIGTERM: flush the store, stop the pipeline (bounded —
     // a dead remote radio must not hang the exit), then leave. Axum's
     // graceful drain would wait forever on long-lived WebSockets.
