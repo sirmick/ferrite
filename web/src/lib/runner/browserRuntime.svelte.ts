@@ -481,8 +481,24 @@ class BrowserRuntime {
         logs.push(
           'client',
           'info',
-          `audio node attached: block=${blockId} role=${role} sabBytes=${sab.byteLength} ctxState=${ctx.state}`,
+          `audio node attached: block=${blockId} role=${role} sabBytes=${sab.byteLength} ctxState=${ctx.state} ctxRate=${ctx.sampleRate}`,
         );
+        // The worklet's jitter buffer reports rebuffers (ring ran dry)
+        // and trims (a burst skipped back to target) on its level
+        // messages; log changes, at most every 5 s, so stutter shows up
+        // in the daemon's log with a count.
+        let seen = { underruns: 0, trims: 0, at: 0 };
+        node.port.addEventListener('message', (ev: MessageEvent) => {
+          const m = ev.data as { type?: string; underruns?: number; trims?: number };
+          if (m?.type !== 'level') return;
+          const u = m.underruns ?? 0;
+          const t = m.trims ?? 0;
+          const now = Date.now();
+          if ((u !== seen.underruns || t !== seen.trims) && now - seen.at > 5000) {
+            logs.push('client', 'info', `audio jitter: block=${blockId} rebuffers=${u} trims=${t}`);
+            seen = { underruns: u, trims: t, at: now };
+          }
+        });
       } catch (err) {
         logs.push('client', 'error', `audio node ${blockId}: ${errorMessage(err)}`);
       }

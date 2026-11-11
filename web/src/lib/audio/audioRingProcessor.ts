@@ -54,13 +54,17 @@ export function fillAudioBatch(
   reader: AudioRingReader | null,
   output: Float32Array[],
   gain = 1,
+  jitter: Jitter | null = null,
 ): AudioBatchStats {
   if (output.length === 0) return { peak: 0, rms: 0 };
   const first = output[0];
   if (!first || first.length === 0) return { peak: 0, rms: 0 };
-  if (reader) {
+  if (reader && (!jitter || jitter.admit(reader, first.length))) {
     const n = reader.read(first);
-    if (n < first.length) first.fill(0, n);
+    if (n < first.length) {
+      first.fill(0, n);
+      jitter?.ranDry();
+    }
   } else {
     first.fill(0);
   }
@@ -80,6 +84,59 @@ export function fillAudioBatch(
     output[ch]!.set(first);
   }
   return { peak, rms };
+}
+
+/**
+ * Playout jitter buffer. Samples reach the ring unevenly — WebSocket
+ * frames arrive ~30/s with jitter, and the SDR itself delivers its
+ * stream in an uneven rhythm (measured on the RSPdx at 9.6 MS/s: ~4 %
+ * slow for 4–5 s, then a ~20 % catch-up burst; audio downstream
+ * inherits it). Playing the moment samples exist left the ring
+ * hovering near empty, so every late frame was a click and every burst
+ * overflowed. Instead:
+ *   • prebuffer: stay silent until `target` samples are queued;
+ *   • rebuffer: if the ring runs dry mid-batch, go back to waiting for
+ *     `target` (one short pause instead of a stutter);
+ *   • trim: past `high` queued (a catch-up burst), skip back to
+ *     `target` so latency doesn't creep.
+ */
+export class Jitter {
+  primed = false;
+  underruns = 0;
+  trims = 0;
+  constructor(
+    readonly target: number,
+    readonly high: number,
+  ) {}
+
+  /** For a playback rate: `targetMs` queued before playing, trim past
+   *  `highMs` (both clamped below the ring's capacity). */
+  static forRate(rate: number, capacity: number, targetMs = 300, highMs = 800): Jitter {
+    const cap = Math.max(256, capacity - 256);
+    const target = Math.min(Math.round((rate * targetMs) / 1000), Math.floor(cap / 2));
+    const high = Math.min(Math.round((rate * highMs) / 1000), cap);
+    return new Jitter(target, Math.max(high, target + 128));
+  }
+
+  /** May this batch play? Primes / trims against the ring's fill. */
+  admit(reader: AudioRingReader, batch: number): boolean {
+    const avail = reader.availableRead();
+    if (!this.primed) {
+      if (avail < this.target) return false;
+      this.primed = true;
+    }
+    if (avail > this.high) {
+      reader.skip(avail - this.target);
+      this.trims += 1;
+    }
+    return avail >= batch || this.primed;
+  }
+
+  /** The ring ran out mid-batch: wait for `target` again. */
+  ranDry(): void {
+    this.primed = false;
+    this.underruns += 1;
+  }
 }
 
 // Ambient declarations — Web Audio worklet globals aren't in the
@@ -113,6 +170,10 @@ export interface AudioLevelMessage {
   type: 'level';
   peak: number;
   rms: number;
+  /** Jitter-buffer counters since the node started: times the ring
+   *  ran dry (a rebuffer pause) and bursts trimmed. */
+  underruns?: number;
+  trims?: number;
 }
 
 interface ProcessorOptions {
@@ -133,6 +194,7 @@ const LEVEL_REPORT_EVERY = 12;
 if (typeof (globalThis as { registerProcessor?: unknown }).registerProcessor === 'function') {
   class AudioRingConsumerProcessor extends AudioWorkletProcessor {
     private reader: AudioRingReader | null = null;
+    private jitter: Jitter | null = null;
     private volume = 1;
     private muted = false;
     private batchesSinceReport = 0;
@@ -144,14 +206,14 @@ if (typeof (globalThis as { registerProcessor?: unknown }).registerProcessor ===
       super(options);
       const pOpts = options?.processorOptions as ProcessorOptions | undefined;
       if (pOpts?.sab) {
-        this.reader = AudioRingReader.fromSab(pOpts.sab);
+        this.attach(pOpts.sab);
       }
       this.port.onmessage = (ev: MessageEvent) => {
         // Partial updates — main thread sends one field at a time.
         const msg = ev.data as AudioControlMessage | undefined;
         if (!msg) return;
         if (msg.sab instanceof SharedArrayBuffer) {
-          this.reader = AudioRingReader.fromSab(msg.sab);
+          this.attach(msg.sab);
         }
         if (typeof msg.volume === 'number' && Number.isFinite(msg.volume)) {
           this.volume = Math.max(0, msg.volume);
@@ -162,11 +224,18 @@ if (typeof (globalThis as { registerProcessor?: unknown }).registerProcessor ===
       };
     }
 
+    private attach(sab: SharedArrayBuffer): void {
+      this.reader = AudioRingReader.fromSab(sab);
+      // `sampleRate` is the AudioWorkletGlobalScope's context rate.
+      const rate = (globalThis as { sampleRate?: number }).sampleRate ?? 48_000;
+      this.jitter = Jitter.forRate(rate, this.reader.capacity);
+    }
+
     process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
       const output = outputs[0];
       if (!output) return true;
       const gain = this.muted ? 0 : this.volume;
-      const stats = fillAudioBatch(this.reader, output, gain);
+      const stats = fillAudioBatch(this.reader, output, gain, this.jitter);
 
       // Aggregate batch stats, post every N batches. We aggregate peak
       // as the max and RMS as a true RMS over the combined window
@@ -182,6 +251,8 @@ if (typeof (globalThis as { registerProcessor?: unknown }).registerProcessor ===
           type: 'level',
           peak: this.peakAcc,
           rms,
+          underruns: this.jitter?.underruns ?? 0,
+          trims: this.jitter?.trims ?? 0,
         } satisfies AudioLevelMessage);
         this.peakAcc = 0;
         this.sumSqAcc = 0;

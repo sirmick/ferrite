@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fillAudioBatch } from './audioRingProcessor.js';
+import { fillAudioBatch, Jitter } from './audioRingProcessor.js';
 import { AudioRingReader, AudioRingWriter } from './ringBuffer.js';
 
 const FRAME = 128; // Web Audio's fixed process batch.
@@ -91,5 +91,79 @@ describe('fillAudioBatch', () => {
   it('is a no-op when the first channel has zero frames', () => {
     const output = [new Float32Array(0)];
     expect(() => fillAudioBatch(null, output)).not.toThrow();
+  });
+});
+
+describe('Jitter (playout buffer)', () => {
+  const ring = (cap = 65_536) => {
+    const w = AudioRingWriter.create(cap);
+    return { w, r: AudioRingReader.fromSab(w.sab) };
+  };
+  const ones = (n: number) => new Float32Array(n).fill(0.5);
+  const play = (r: AudioRingReader, jb: Jitter, batches: number) => {
+    let silent = 0;
+    for (let i = 0; i < batches; i++) {
+      const out = makeOutput(1);
+      fillAudioBatch(r, out, 1, jb);
+      if (out[0]![0] === 0) silent += 1;
+    }
+    return silent;
+  };
+
+  it('stays silent until the target is queued, then plays', () => {
+    const { w, r } = ring();
+    const jb = new Jitter(1000, 4000);
+    w.write(ones(900));
+    expect(play(r, jb, 3)).toBe(3);
+    expect(r.availableRead()).toBe(900);
+    w.write(ones(200));
+    expect(play(r, jb, 1)).toBe(0);
+    expect(jb.primed).toBe(true);
+  });
+
+  it('rides out a slow stretch then a burst, where play-on-arrival stutters', () => {
+    // 48 kHz audio arriving 4 % slow for 5 s, then a catch-up burst —
+    // the SDR's measured rhythm. One "step" = one 128-sample batch.
+    const run = (jb: Jitter | null) => {
+      const { w, r } = ring();
+      let owed = 0;
+      let gaps = 0;
+      const steps = Math.round((6 * 48_000) / FRAME);
+      for (let i = 0; i < steps; i++) {
+        const t = (i * FRAME) / 48_000;
+        owed += FRAME * (t < 5 ? 0.96 : 1.8);
+        const n = Math.floor(owed);
+        owed -= n;
+        if (n) w.write(ones(n));
+        const out = makeOutput(1);
+        fillAudioBatch(r, out, 1, jb);
+        if (i > 200 && out[0]![FRAME - 1] === 0) gaps += 1;
+      }
+      return gaps;
+    };
+    const stutter = run(null);
+    const smooth = run(Jitter.forRate(48_000, 65_536));
+    expect(stutter).toBeGreaterThan(50);
+    expect(smooth).toBe(0);
+  });
+
+  it('trims a burst back to the target instead of letting latency creep', () => {
+    const { w, r } = ring();
+    const jb = new Jitter(1000, 3000);
+    w.write(ones(1200));
+    play(r, jb, 1);
+    w.write(ones(5000));
+    play(r, jb, 1);
+    expect(jb.trims).toBe(1);
+    expect(r.availableRead()).toBeLessThanOrEqual(1000);
+  });
+
+  it('a dry ring counts an underrun and rebuffers', () => {
+    const { w, r } = ring();
+    const jb = new Jitter(256, 2000);
+    w.write(ones(300));
+    play(r, jb, 3);
+    expect(jb.underruns).toBe(1);
+    expect(jb.primed).toBe(false);
   });
 });
