@@ -37,6 +37,7 @@ mod app_state;
 mod band_plan;
 mod block_schema;
 mod bridge_sink;
+mod call_transcribe;
 mod capture;
 mod decode_api;
 mod decoder_store;
@@ -642,6 +643,8 @@ async fn main() -> Result<()> {
     // ephemeral port without parsing tracing output.
     println!("ferrited listening addr={local}");
     radio_memory::spawn_restore(state_for_save.clone());
+    // Trunk calls → Parakeet transcripts (`trunk_text`).
+    call_transcribe::spawn(state_for_save.decoder_store());
     // On SIGINT/SIGTERM: flush the store, stop the pipeline (bounded —
     // a dead remote radio must not hang the exit), then leave. Axum's
     // graceful drain would wait forever on long-lived WebSockets.

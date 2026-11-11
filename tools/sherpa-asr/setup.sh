@@ -5,6 +5,10 @@
 # a no-op once present. Run it yourself, or let run.sh call it on first use.
 #
 #   SHERPA_ASR_MODEL_URL   model tarball to fetch (default: 20M streaming EN)
+#   SHERPA_ASR_OFFLINE=1   also fetch the offline (whole-clip) model — NVIDIA
+#                          Parakeet TDT 0.6B v2 int8, ~630 MB — that turns
+#                          recorded trunk calls into text (call_transcribe)
+#   SHERPA_ASR_OFFLINE_MODEL_URL   override that tarball
 #
 # Prints the model dir to stdout's last line so callers can capture it:
 #   SHERPA_ASR_MODEL_DIR="$(tools/sherpa-asr/setup.sh | tail -1)"
@@ -41,5 +45,16 @@ if [ ! -d "$MODEL_DIR" ]; then
   tar xjf "$tmp" -C "$MODELS"
   rm -f "$tmp"
 fi
+OFFLINE_URL="${SHERPA_ASR_OFFLINE_MODEL_URL:-https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2}"
+OFFLINE_DIR="$MODELS/$(basename "$OFFLINE_URL" .tar.bz2)"
+if [ "${SHERPA_ASR_OFFLINE:-0}" = 1 ] && [ ! -d "$OFFLINE_DIR" ]; then
+  echo "[sherpa-asr] fetching offline model: $(basename "$OFFLINE_DIR") (~630 MB)" >&2
+  mkdir -p "$MODELS"
+  tmp="$MODELS/.dl-offline.tar.bz2"
+  curl -fsSL --retry 3 -o "$tmp" "$OFFLINE_URL"
+  tar xjf "$tmp" -C "$MODELS"
+  rm -f "$tmp"
+fi
+if [ -d "$OFFLINE_DIR" ]; then echo "[sherpa-asr] offline model: $OFFLINE_DIR" >&2; fi
 echo "[sherpa-asr] ready: $MODEL_DIR" >&2
 echo "$MODEL_DIR"

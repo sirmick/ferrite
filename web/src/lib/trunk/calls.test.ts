@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldTrunk, mhz, type Seen, type TrunkRecord } from './calls';
+import { filterTexts, foldTrunk, mhz, prioChip, type Seen, type TrunkRecord } from './calls';
 
 let seq = 0;
 const rec = (at_ms: number, data: TrunkRecord): Seen => ({ seq: ++seq, at_ms, data });
@@ -114,5 +114,34 @@ describe('foldTrunk', () => {
       [1, false],
       [undefined, true],
     ]);
+  });
+
+  it('lists call transcripts newest first and filters them', () => {
+    const recs = [
+      rec(1, { t: 'trunk', event: 'end', tg: 1 }),
+      rec(2, {
+        t: 'trunk_text',
+        tg: 2451,
+        tg_name: 'SJFD Dispatch',
+        text: 'Engine 8, county fire.',
+      } as TrunkRecord),
+      rec(3, {
+        t: 'trunk_text',
+        tg: 4778,
+        tg_name: 'SCVTA LR 2',
+        text: 'Online time 1917.',
+      } as TrunkRecord),
+    ];
+    expect(filterTexts(recs, '').map((c) => c.tg)).toEqual([4778, 2451]);
+    expect(filterTexts(recs, 'ENGINE').map((c) => c.tg)).toEqual([2451]);
+    expect(filterTexts(recs, 'scvta').map((c) => c.tg)).toEqual([4778]);
+    expect(filterTexts(recs, '2451').map((c) => c.tg)).toEqual([2451]);
+  });
+
+  it('chips P1 / P2 / LOCK, none for tier 3', () => {
+    expect(prioChip(1, false)?.text).toBe('P1');
+    expect(prioChip(2, false)?.text).toBe('P2');
+    expect(prioChip(3, false)).toBeNull();
+    expect(prioChip(1, true)?.text).toBe('LOCK');
   });
 });

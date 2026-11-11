@@ -20,7 +20,7 @@
   import { decoders } from '$lib/decoders/store.svelte';
   import { resetJournal } from '$lib/decoders/journal';
   import { groupColour } from '$lib/transcript/palette';
-  import { foldTrunk, mhz, type Call } from '$lib/trunk/calls';
+  import { foldTrunk, mhz, prioChip, type Call } from '$lib/trunk/calls';
 
   let picture = $derived(foldTrunk(decoders.kind('trunk').recent));
   let sys = $derived(picture.system);
@@ -39,13 +39,7 @@
   const tgTitle = (c: Call) =>
     [`${c.kind === 'private' ? 'unit' : 'TG'} ${c.tg}`, c.about].filter(Boolean).join(' — ');
 
-  /** Priority chip: P1 / P2 (tier 3 has none), LOCK for a lockout. */
-  function prio(c: Call): { text: string; cls: string } | null {
-    if (c.lockout) return { text: 'LOCK', cls: 'bg-slate-800 text-slate-400' };
-    if (c.tier === 1) return { text: 'P1', cls: 'bg-amber-900/60 text-amber-300' };
-    if (c.tier === 2) return { text: 'P2', cls: 'bg-sky-900/60 text-sky-300' };
-    return null;
-  }
+  const prio = (c: Call) => prioChip(c.tier, c.lockout);
 
   function badge(c: Call): { text: string; cls: string } {
     if (c.enc === true) return { text: 'ENC', cls: 'text-rose-400' };

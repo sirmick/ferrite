@@ -78,6 +78,110 @@ def build_recognizer() -> sherpa_onnx.OnlineRecognizer:
 
 SAMPLE_RATE = 16000
 
+# --- Offline (whole-clip) recognition ------------------------------------
+#
+# A second, optional model for finished clips — trunk calls: NVIDIA
+# Parakeet TDT 0.6B v2 (int8) by default, loaded when
+# SHERPA_ASR_OFFLINE_MODEL_DIR points at it. A connection whose hello is
+# {"offline": true, "sample_rate": R} sends the clip as f32 frames, then
+# {"end": true}, and gets one {"final": true, "offline": true, "text",
+# "segments": [{t0, t1, text}]} back.
+#
+# Two things make it read radio (measured on 31 SVRCS calls, 2026-11-11):
+# the clip is split at pauses and each utterance decoded on its own
+# (Parakeet was trained on utterances; whole multi-transmission calls
+# often came back blank), and a whisper of dither fills dsd-fme's exact
+# digital-zero padding (log-mel of true silence upsets the model). 29 of
+# 31 calls then gave text, at ~0.02× real time.
+
+OFFLINE_CONCURRENCY = int(os.environ.get("SHERPA_ASR_OFFLINE_JOBS", "2"))
+# Utterance splitting: 20 ms frames above this RMS are speech; a pause of
+# GAP_S ends an utterance, kept with PAD_S either side.
+SEG_RMS, SEG_GAP_S, SEG_PAD_S = 0.01, 0.35, 0.15
+DITHER = 3e-4
+
+
+def build_offline_recognizer():
+    model_dir = os.environ.get("SHERPA_ASR_OFFLINE_MODEL_DIR")
+    if not model_dir or not os.path.isdir(model_dir):
+        return None
+    threads = int(os.environ.get("SHERPA_ASR_OFFLINE_THREADS", "4"))
+    return sherpa_onnx.OfflineRecognizer.from_transducer(
+        encoder=_pick(model_dir, "encoder", True),
+        decoder=_pick(model_dir, "decoder", True),
+        joiner=_pick(model_dir, "joiner", True),
+        tokens=os.path.join(model_dir, "tokens.txt"),
+        model_type="nemo_transducer",
+        num_threads=threads,
+        provider="cpu",
+    )
+
+
+def utterances(x: np.ndarray, rate: int):
+    """(start_s, samples) per utterance: speech runs split at pauses."""
+    fr = max(1, int(rate * 0.02))
+    k = len(x) // fr
+    if k == 0:
+        return []
+    e = np.sqrt(np.mean(x[: k * fr].reshape(k, fr) ** 2, axis=1))
+    act = e > SEG_RMS
+    gap, pad = int(SEG_GAP_S / 0.02), int(SEG_PAD_S * rate)
+    out, i = [], 0
+    while i < k:
+        if not act[i]:
+            i += 1
+            continue
+        j, quiet = i, 0
+        while j < k and quiet < gap:
+            quiet = 0 if act[j] else quiet + 1
+            j += 1
+        a = max(0, i * fr - pad)
+        b = min(len(x), (j - quiet) * fr + pad)
+        out.append((a / rate, x[a:b]))
+        i = j
+    return out
+
+
+def transcribe_clip(rec, x: np.ndarray, rate: int) -> dict:
+    """Decode a whole clip, utterance by utterance (blocking)."""
+    # Seeded from the clip, so the same audio always reads the same.
+    rng = np.random.default_rng(len(x))
+    parts = utterances(x, rate)
+    streams = []
+    for _, seg in parts:
+        st = rec.create_stream()
+        st.accept_waveform(rate, seg + rng.normal(0, DITHER, len(seg)).astype(np.float32))
+        streams.append(st)
+    if streams:
+        rec.decode_streams(streams)
+    segments = []
+    for (t0, seg), st in zip(parts, streams):
+        text = st.result.text.strip()
+        if text:
+            segments.append({"t0": round(t0, 2), "t1": round(t0 + len(seg) / rate, 2), "text": text})
+    return {"text": " ".join(s["text"] for s in segments), "segments": segments}
+
+
+async def handle_offline(ws, rec, gate: asyncio.Semaphore, rate: int):
+    chunks = []
+    async for msg in ws:
+        if isinstance(msg, (bytes, bytearray)):
+            chunks.append(np.frombuffer(msg, dtype=np.float32))
+            continue
+        try:
+            obj = json.loads(msg)
+        except Exception:
+            continue
+        if obj.get("end"):
+            break
+    x = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+    if rec is None:
+        await ws.send(json.dumps({"final": True, "offline": True, "error": "no offline model loaded (SHERPA_ASR_OFFLINE_MODEL_DIR)"}))
+        return
+    async with gate:
+        out = await asyncio.to_thread(transcribe_clip, rec, x, rate)
+    await ws.send(json.dumps({"final": True, "offline": True, "seconds": round(len(x) / max(rate, 1), 2), **out}))
+
 
 class Resampler:
     """Streaming resampler to SAMPLE_RATE whose output does not depend on
@@ -127,12 +231,27 @@ class Resampler:
         return out
 
 
-async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer):
+async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer, offline=None, gate=None):
+    # The hello decides the mode: {"offline": true, …} = one whole clip.
+    first = await ws.recv()
+    hello = {}
+    if isinstance(first, str):
+        try:
+            hello = json.loads(first)
+        except Exception:
+            hello = {}
+    if hello.get("offline"):
+        await handle_offline(ws, offline, gate, max(1, int(hello.get("sample_rate", SAMPLE_RATE))))
+        return
     stream = recognizer.create_stream()
     seg_start = 0.0  # seconds of audio consumed at the current segment's start
     consumed = 0.0
     last_partial = ""
     src_rate = SAMPLE_RATE  # overridden by the {"sample_rate":…} handshake
+    try:
+        src_rate = max(1, int(hello.get("sample_rate", SAMPLE_RATE)))
+    except (TypeError, ValueError):
+        pass
     resample = Resampler(src_rate)
     async for msg in ws:
         if isinstance(msg, (bytes, bytearray)):
@@ -177,17 +296,20 @@ async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer):
 
 async def main():
     recognizer = build_recognizer()
+    offline = build_offline_recognizer()
+    gate = asyncio.Semaphore(OFFLINE_CONCURRENCY)
     host = os.environ.get("SHERPA_ASR_HOST", "127.0.0.1")
     port = int(os.environ.get("SHERPA_ASR_PORT", "10003"))
 
     async def _conn(ws):
         try:
-            await handle(ws, recognizer)
+            await handle(ws, recognizer, offline, gate)
         except websockets.ConnectionClosed:
             pass
 
     async with websockets.serve(_conn, host, port, max_size=None):
-        print(f"sherpa-asr listening ws://{host}:{port}  model={os.environ.get('SHERPA_ASR_MODEL_DIR')}",
+        print(f"sherpa-asr listening ws://{host}:{port}  model={os.environ.get('SHERPA_ASR_MODEL_DIR')}"
+              f"  offline={os.environ.get('SHERPA_ASR_OFFLINE_MODEL_DIR') if offline else 'none'}",
               flush=True)
         await asyncio.Future()
 

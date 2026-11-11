@@ -29,6 +29,7 @@ import JournalView from './JournalView.svelte';
 import TranscriptView from './TranscriptView.svelte';
 import CallLogView from './CallLogView.svelte';
 import TrunkView from './TrunkView.svelte';
+import TrunkTextView from './TrunkTextView.svelte';
 import ImageView from './ImageView.svelte';
 import AdsbListView from './AdsbListView.svelte';
 import Ft8ListView from './Ft8ListView.svelte';
@@ -86,6 +87,8 @@ function componentFor(id: string): Component<any> {
       return CallLogView;
     case 'trunk':
       return TrunkView;
+    case 'trunk:text':
+      return TrunkTextView;
     case 'image':
       return ImageView;
     case 'adsb:list':
@@ -146,6 +149,7 @@ export function iconFor(id: string): Component<any> {
     case 'fldigi':
       return IconFileText;
     case 'transcript':
+    case 'trunk:text':
       return IconMessage;
     case 'calls:dsd':
       return IconPhone;
@@ -181,6 +185,8 @@ export function badgeFor(id: string): number | null {
       return foldSensors(decoders.kind('rtl_433').recent).length;
     case 'image':
       return Object.keys(decoders.kind('image').current).length;
+    case 'trunk:text':
+      return decoders.kind('trunk_text').recent.length;
     default:
       return null;
   }

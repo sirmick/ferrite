@@ -104,6 +104,9 @@ export const VIEW_SPECS: ViewSpec[] = [
     sink: 'trunk',
     label: 'Trunk calls',
   },
+  // …and what was said: every recorded clear call transcribed by the
+  // daemon's offline model (`trunk_text`) — the main-pane reading view.
+  { id: 'trunk:text', pane: 'left', sink: 'trunk', label: 'Trunk transcript' },
   // Speech-to-text. Advertised whenever the preset has an AudioSink (it
   // *could* be transcribed); picking it turns transcription on. Offered
   // only when no *left-pane decoder view* applies (see `paneViewsOf`):

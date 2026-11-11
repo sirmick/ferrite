@@ -166,3 +166,54 @@ export function foldTrunk(records: ReadonlyArray<Seen>, recentMax = 50): TrunkPi
 export function mhz(hz: number | undefined): string {
   return hz === undefined ? '?' : (hz / 1e6).toFixed(5);
 }
+
+/** Priority chip: P1 / P2 (tier 3 has none; emergency is its own badge),
+ *  LOCK for a lockout. */
+export function prioChip(
+  tier: number | undefined,
+  lockout: boolean,
+): { text: string; cls: string } | null {
+  if (lockout) return { text: 'LOCK', cls: 'bg-slate-800 text-slate-400' };
+  if (tier === 1) return { text: 'P1', cls: 'bg-amber-900/60 text-amber-300' };
+  if (tier === 2) return { text: 'P2', cls: 'bg-sky-900/60 text-sky-300' };
+  return null;
+}
+
+/** One `trunk_text` record (server call_transcribe: a recorded clear
+ *  call, transcribed whole by the offline model). */
+export interface CallText {
+  t?: string;
+  file?: string;
+  tg?: number;
+  tg_name?: string;
+  tg_desc?: string;
+  tg_tag?: string;
+  tg_group?: string;
+  tier?: number;
+  lockout?: boolean;
+  emergency?: boolean;
+  duration_s?: number;
+  voiced_s?: number;
+  started_ms?: number;
+  ended_ms?: number;
+  text?: string;
+}
+
+/** Transcripts newest first; `query` (case-insensitive) keeps those whose
+ *  text, talkgroup name, agency or number contain it. */
+export function filterTexts(records: ReadonlyArray<Seen>, query: string): CallText[] {
+  const q = query.trim().toLowerCase();
+  const out: CallText[] = [];
+  for (let i = records.length - 1; i >= 0; i--) {
+    const d = (records[i].data ?? {}) as CallText;
+    if (d.t !== 'trunk_text') continue;
+    if (q) {
+      const hay = [d.text, d.tg_name, d.tg_group, d.tg_desc, String(d.tg ?? '')]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    out.push(d);
+  }
+  return out;
+}
