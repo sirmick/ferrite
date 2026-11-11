@@ -30,7 +30,7 @@ const JOBS: usize = 2;
 const QUEUE_CAP: usize = 200;
 /// Per-call ceiling on the sidecar round trip.
 const TIMEOUT: Duration = Duration::from_secs(60);
-const DEFAULT_URL: &str = "ws://127.0.0.1:10003";
+pub(crate) const DEFAULT_URL: &str = "ws://127.0.0.1:10003";
 
 /// One recorded call to transcribe: its `end` record and when it ended.
 #[derive(Debug, Clone)]
@@ -90,7 +90,7 @@ fn transcript_record(job: &Job, reply: &Value) -> Value {
 }
 
 /// The 16-bit PCM WAV's samples as f32, and its rate.
-fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
+pub(crate) fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
     }
@@ -120,11 +120,17 @@ fn read_wav(bytes: &[u8]) -> Option<(Vec<f32>, u32)> {
     None
 }
 
-/// One round trip to the sidecar's offline mode.
-async fn transcribe(url: &str, pcm: &[f32], rate: u32) -> anyhow::Result<Value> {
+/// One round trip to the sidecar's offline mode (`model`: `parakeet`,
+/// or `whisper` for multilingual language ID + native text).
+pub(crate) async fn transcribe(
+    url: &str,
+    pcm: &[f32],
+    rate: u32,
+    model: &str,
+) -> anyhow::Result<Value> {
     let (mut ws, _) = tokio_tungstenite::connect_async(url).await?;
     ws.send(Message::Text(
-        json!({"offline": true, "sample_rate": rate}).to_string(),
+        json!({"offline": true, "sample_rate": rate, "model": model}).to_string(),
     ))
     .await?;
     for chunk in pcm.chunks(8_000) {
@@ -207,7 +213,8 @@ pub fn spawn(store: Arc<DecoderStore>) {
                     tracing::debug!(path, "call transcripts: unreadable WAV");
                     return;
                 };
-                match tokio::time::timeout(TIMEOUT, transcribe(&url, &pcm, rate)).await {
+                match tokio::time::timeout(TIMEOUT, transcribe(&url, &pcm, rate, "parakeet")).await
+                {
                     Ok(Ok(reply)) => {
                         let rec = transcript_record(&job, &reply);
                         tracing::info!(target: "decoder::trunk_text", tg = %rec["tg"], text = %rec["text"], "call transcribed");

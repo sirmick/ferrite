@@ -122,6 +122,103 @@ pub fn spawn(store: &Arc<DecoderStore>, root: PathBuf) {
     });
 }
 
+/// A read of the log: `kind`'s lines between `since_ms` and `until_ms`
+/// whose `data` contains `query` (case-insensitive), the newest `limit`.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct Query {
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    #[serde(default)]
+    pub until_ms: Option<u64>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Lines kept when no `limit` is given.
+const DEFAULT_LIMIT: usize = 200;
+
+/// Read the on-disk log (see [`Query`]); oldest first, with the counts.
+pub fn read(root: &Path, q: &Query) -> Value {
+    let kind = q.kind.as_deref().unwrap_or("trunk_text");
+    if !KINDS.contains(&kind) {
+        return json!({"error": format!("kind must be one of {KINDS:?}")});
+    }
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis()),
+    )
+    .unwrap_or(u64::MAX);
+    let until = q.until_ms.unwrap_or(now);
+    // Default window: the last 24 h.
+    let since = q
+        .since_ms
+        .unwrap_or_else(|| until.saturating_sub(86_400_000));
+    let needle = q
+        .query
+        .as_deref()
+        .map(str::to_lowercase)
+        .filter(|n| !n.is_empty());
+    let mut days: Vec<String> = Vec::new();
+    let mut t = since - since % 86_400_000;
+    while t <= until {
+        days.push(day(t));
+        t += 86_400_000;
+    }
+    let mut lines = Vec::new();
+    let mut scanned = 0usize;
+    for d in days {
+        let Ok(text) = std::fs::read_to_string(root.join(kind).join(format!("{d}.jsonl"))) else {
+            continue;
+        };
+        for l in text.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(l) else {
+                continue;
+            };
+            let at = v["data"]["started_ms"]
+                .as_u64()
+                .or(v["at_ms"].as_u64())
+                .unwrap_or(0);
+            if at < since || at > until {
+                continue;
+            }
+            scanned += 1;
+            if needle
+                .as_ref()
+                .is_some_and(|n| !v["data"].to_string().to_lowercase().contains(n))
+            {
+                continue;
+            }
+            lines.push(v);
+        }
+    }
+    lines.sort_by_key(|v| {
+        v["data"]["started_ms"]
+            .as_u64()
+            .or(v["at_ms"].as_u64())
+            .unwrap_or(0)
+    });
+    let matched = lines.len();
+    let limit = q.limit.unwrap_or(DEFAULT_LIMIT);
+    if limit > 0 && matched > limit {
+        lines.drain(..matched - limit);
+    }
+    json!({
+        "kind": kind,
+        "since_ms": since,
+        "until_ms": until,
+        "in_window": scanned,
+        "matched": matched,
+        "returned": lines.len(),
+        "truncated": lines.len() < matched,
+        "records": lines,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +255,61 @@ mod tests {
         assert_eq!(lines[1]["data"]["text"], "Medic 42");
         assert_eq!(lines[0]["kind"], "trunk_text");
         assert!(root.join("trunk_text/2026-11-12.jsonl").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_back_a_window_with_a_query_and_a_limit() {
+        let root = std::env::temp_dir().join(format!("ferrite-tlog-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut w = Writer {
+            root: root.clone(),
+            open: HashMap::new(),
+        };
+        for (i, text) in [
+            "Engine 8 county fire",
+            "Medic 42 on scene",
+            "Engine 34 back in service",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let at = 1_794_366_987_805_u64 + i as u64 * 60_000;
+            w.append(
+                "trunk_text",
+                &line(
+                    "trunk_text",
+                    &json!({"seq": i, "at_ms": at, "data": {"text": text, "started_ms": at}}),
+                ),
+            )
+            .unwrap();
+        }
+        let q = |query: Option<&str>, limit| Query {
+            kind: Some("trunk_text".into()),
+            since_ms: Some(1_794_366_900_000),
+            until_ms: Some(1_794_367_200_000),
+            query: query.map(String::from),
+            limit: Some(limit),
+        };
+        let all = read(&root, &q(None, 0));
+        assert_eq!(all["matched"], 3);
+        let engines = read(&root, &q(Some("ENGINE"), 0));
+        assert_eq!(engines["matched"], 2);
+        let last = read(&root, &q(Some("engine"), 1));
+        assert_eq!(last["returned"], 1);
+        assert_eq!(last["truncated"], true);
+        assert_eq!(
+            last["records"][0]["data"]["text"],
+            "Engine 34 back in service"
+        );
+        assert!(read(
+            &root,
+            &Query {
+                kind: Some("adsb".into()),
+                ..Query::default()
+            }
+        )["error"]
+            .is_string());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

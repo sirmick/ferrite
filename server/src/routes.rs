@@ -554,6 +554,26 @@ pub async fn list_block_schemas() -> Json<Vec<crate::block_schema::BlockSchemaDt
     Json(crate::block_schema::all_block_schemas())
 }
 
+/// `GET /api/transcripts?kind=trunk_text&since_ms=&until_ms=&query=&limit=`
+/// — the on-disk transcript log (every live-voice / trunk-call transcript,
+/// beyond the store's last 512): the newest `limit` (default 200) lines
+/// in the window (default the last 24 h) matching `query`.
+pub async fn get_transcripts(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<crate::transcript_log::Query>,
+) -> Json<serde_json::Value> {
+    let root = crate::transcript_log::dir(
+        state
+            .captures_dir()
+            .unwrap_or_else(|| std::path::Path::new("/tmp/ferrite-captures")),
+    );
+    Json(
+        tokio::task::spawn_blocking(move || crate::transcript_log::read(&root, &q))
+            .await
+            .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() })),
+    )
+}
+
 /// `GET /api/state` — the entire server-side store as
 /// `{ seq, kinds: { <kind>: { recent[], current{} } } }`. One read path
 /// for all live state: decoder kinds (aprs/adsb/ft8/…), `signals`, the

@@ -1144,14 +1144,114 @@ pub struct SignalsArgs {
     pub max_age_ms: Option<u64>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Default, Debug, Deserialize, schemars::JsonSchema)]
 pub struct DecodesArgs {
     /// Decoder kind to fetch — `aprs`, `adsb`, `ais`, `ft8`, `wspr`,
     /// `pager`, `transcribe`, `signals`, `rds`, … Omit for the whole
     /// store (every kind at once).
     #[serde(default)]
     pub kind: Option<String>,
+    /// With `kind`: return only the newest N `recent` records (default
+    /// 100; 0 = all). The reply says `total` and `truncated`.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// With `kind`: only records folded at or after this Unix time (ms).
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    /// With `kind`: only records with a `seq` above this (the last one
+    /// you saw).
+    #[serde(default)]
+    pub since_seq: Option<u64>,
+    /// With `kind`: only records whose JSON contains this text
+    /// (case-insensitive) — `"engine 34"`, `"SJFD"`, `"veterans"`.
+    #[serde(default)]
+    pub query: Option<String>,
 }
+
+/// Narrow a kind's `recent` log to what `args` asks for (newest last),
+/// noting `total` / `returned` / `truncated` beside it.
+fn filter_recent(kind: &mut Value, args: &DecodesArgs) {
+    let Some(recent) = kind.get_mut("recent").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let total = recent.len();
+    let q = args
+        .query
+        .as_deref()
+        .map(str::to_lowercase)
+        .filter(|q| !q.is_empty());
+    recent.retain(|r| {
+        args.since_ms
+            .is_none_or(|t| r["at_ms"].as_u64().is_some_and(|a| a >= t))
+            && args
+                .since_seq
+                .is_none_or(|s| r["seq"].as_u64().is_some_and(|x| x > s))
+            && q.as_ref()
+                .is_none_or(|q| r["data"].to_string().to_lowercase().contains(q))
+    });
+    let matched = recent.len();
+    let limit = args.limit.unwrap_or(DECODES_DEFAULT_LIMIT);
+    if limit > 0 && matched > limit {
+        recent.drain(..matched - limit);
+    }
+    let returned = recent.len();
+    if let Some(o) = kind.as_object_mut() {
+        o.insert("total".into(), json!(total));
+        o.insert("matched".into(), json!(matched));
+        o.insert("returned".into(), json!(returned));
+        o.insert("truncated".into(), json!(returned < matched));
+    }
+}
+
+/// `listen_foreign` arguments.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct ListenForeignArgs {
+    /// Seconds of the current station to record (default 45, max 120).
+    #[serde(default)]
+    pub secs: Option<f64>,
+    /// Proceed even if it would tear down an active transcription.
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// `transcripts` arguments — the on-disk transcript log.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct TranscriptsArgs {
+    /// `trunk_text` (per-call trunk transcripts, default) or `transcribe`
+    /// (live voice transcripts).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Window start, Unix ms (default: 24 h before `until_ms`).
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    /// Window end, Unix ms (default: now).
+    #[serde(default)]
+    pub until_ms: Option<u64>,
+    /// Case-insensitive text to match in the record (`"veterans"`,
+    /// `"SJFD Dispatch"`, `"engine 34"`).
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Newest N lines (default 200; 0 = all in the window).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Percent-encode a query-string value.
+fn qs(v: &str) -> String {
+    v.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Records kept by `decodes` when no `limit` is given.
+const DECODES_DEFAULT_LIMIT: usize = 100;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AwaitArgs {
@@ -2082,14 +2182,57 @@ impl FerriteServer {
     /// The whole store, or one kind (`kinds.<kind>`) when `kind` is set.
     pub(crate) async fn decodes_op(&self, args: DecodesArgs) -> Result<Value, McpError> {
         let snapshot = self.state_op().await?;
-        match args.kind {
-            Some(k) => Ok(snapshot
-                .get("kinds")
-                .and_then(|m| m.get(&k))
-                .cloned()
-                .unwrap_or(Value::Null)),
-            None => Ok(snapshot),
+        let Some(k) = &args.kind else {
+            return Ok(snapshot);
+        };
+        let mut kind = snapshot
+            .get("kinds")
+            .and_then(|m| m.get(k))
+            .cloned()
+            .unwrap_or(Value::Null);
+        filter_recent(&mut kind, &args);
+        Ok(kind)
+    }
+
+    /// Language ID + native transcript of the current station
+    /// (`POST /api/transcribe/foreign`).
+    pub(crate) async fn listen_foreign_op(
+        &self,
+        args: ListenForeignArgs,
+    ) -> Result<Value, McpError> {
+        let secs = args.secs.unwrap_or(45.0).clamp(5.0, 120.0);
+        self.http
+            .post_slow(
+                "/api/transcribe/foreign",
+                json!({"secs": secs, "force": args.force}),
+                "listen-foreign",
+                args.note.as_deref(),
+                Duration::from_secs_f64(secs + 180.0),
+            )
+            .await
+    }
+
+    /// The on-disk transcript log (`GET /api/transcripts`).
+    pub(crate) async fn transcripts_op(&self, args: TranscriptsArgs) -> Result<Value, McpError> {
+        let mut q = vec![format!(
+            "kind={}",
+            qs(args.kind.as_deref().unwrap_or("trunk_text"))
+        )];
+        if let Some(v) = args.since_ms {
+            q.push(format!("since_ms={v}"));
         }
+        if let Some(v) = args.until_ms {
+            q.push(format!("until_ms={v}"));
+        }
+        if let Some(v) = args.query.as_deref().filter(|v| !v.is_empty()) {
+            q.push(format!("query={}", qs(v)));
+        }
+        if let Some(v) = args.limit {
+            q.push(format!("limit={v}"));
+        }
+        self.http
+            .get(&format!("/api/transcripts?{}", q.join("&")))
+            .await
     }
 
     /// Block until `max` records arrive on the event plane for `kind`
@@ -2419,6 +2562,8 @@ impl FerriteServer {
         let kind = self
             .decodes_op(DecodesArgs {
                 kind: Some("image".into()),
+                limit: Some(0),
+                ..DecodesArgs::default()
             })
             .await?;
         let mut pics: Vec<Value> = kind
@@ -3015,13 +3160,33 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Structured decoder output from the server-side DecoderStore — the single home for every event-emitting demod (APRS, ADS-B, AIS, FT8, WSPR, pager, transcribe, signals, RDS, …). With `kind` returns that kind as `{recent:[…], current:{…}}`: `recent` is a time-ordered append log (ft8/wspr/pager/transcribe/…); `current` is a keyed table (adsb by icao, aprs by call, ais by mmsi) or the single latest snapshot (signals/rds/rssi). Omit `kind` for the whole store `{seq, kinds:{…}}`. This is the same structured state the advanced UI views paint — captured server-side, so it works headless. Records carry `{seq, epoch, at_ms, key?, data, ctx?}`: `data` is the decoder's JSON (pager/EAS/AIS add parsed fields — address/capcode + message, SAME event + locations, mmsi + position + name — next to the raw `text`), `ctx` is where the radio was listening (`listen_hz`, `lo_hz`, `preset`). Also reads bookkeeping kinds: `jobs` (captures), `activity`, `health`. Driver/decoder warnings live in `status().health.warnings`."
+        description = "Structured decoder output from the server-side DecoderStore — the single home for every event-emitting demod (APRS, ADS-B, AIS, FT8, WSPR, pager, transcribe, signals, RDS, …). With `kind` returns that kind as `{recent:[…], current:{…}, total, matched, returned, truncated}`: `recent` is a time-ordered append log — the newest `limit` (default 100; 0 = all) of those matching `since_ms` / `since_seq` / `query` (case-insensitive text match, e.g. `kind='trunk_text', query='engine 34'`), so long logs like `trunk_text` are read in pages rather than all at once; (ft8/wspr/pager/transcribe/…); `current` is a keyed table (adsb by icao, aprs by call, ais by mmsi) or the single latest snapshot (signals/rds/rssi). Omit `kind` for the whole store `{seq, kinds:{…}}`. This is the same structured state the advanced UI views paint — captured server-side, so it works headless. Records carry `{seq, epoch, at_ms, key?, data, ctx?}`: `data` is the decoder's JSON (pager/EAS/AIS add parsed fields — address/capcode + message, SAME event + locations, mmsi + position + name — next to the raw `text`), `ctx` is where the radio was listening (`listen_hz`, `lo_hz`, `preset`). Also reads bookkeeping kinds: `jobs` (captures), `activity`, `health`. Driver/decoder warnings live in `status().health.warnings`."
     )]
     async fn decodes(
         &self,
         Parameters(args): Parameters<DecodesArgs>,
     ) -> Result<CallToolResult, McpError> {
         ok_json(&self.decodes_op(args).await?)
+    }
+
+    #[tool(
+        description = "What a foreign-language station is saying. Records `secs` (default 45, max 120) of whatever the radio is playing now — tune it first (`listen` / `tune`); nothing is retuned — and runs it through multilingual Whisper: returns `{language (ISO code), language_name, text, segments:[{t0, t1, lang, text}]}` with the text in the station's own language and script. Translate it yourself for the user. Use it when `transcribe` gives English-sounding gibberish on a station that isn't in English (San Jose's AM band has Chinese and Vietnamese stations). Music comes back as [Music] or lyrics."
+    )]
+    async fn listen_foreign(
+        &self,
+        Parameters(args): Parameters<ListenForeignArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        ok_json(&self.listen_foreign_op(args).await?)
+    }
+
+    #[tool(
+        description = "The full on-disk transcript history — every per-call trunk transcript (`kind='trunk_text'`, default) or live voice transcript (`kind='transcribe'`) ever made, not just the store's last 512 that `decodes` holds. A window (`since_ms` / `until_ms`, default the last 24 h), a case-insensitive `query` (`'veterans'`, `'SJFD Dispatch'`, `'engine 34'`), and `limit` (newest N, default 200; 0 = all). Returns `{in_window, matched, returned, truncated, records:[{at_ms, data:{tg, tg_name, tg_group, tier, started_ms, duration_s, text, segments, …}, ctx}]}` oldest first. For a night's summary: query by agency or keyword, or page through with since/until."
+    )]
+    async fn transcripts(
+        &self,
+        Parameters(args): Parameters<TranscriptsArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        ok_json(&self.transcripts_op(args).await?)
     }
 
     #[tool(
@@ -3308,11 +3473,13 @@ Identify — the Signal Identification Guide (sigidwiki.com, ~600 signals), cach
 - `sigwiki_page` — one entry: description, frequencies, bandwidth, modes, its waterfall picture inline, sample audio on the card.
 
 Decode
-- `decodes` — structured decoder output by kind (ft8, wspr, aprs, adsb, ais, pager, cw, fldigi, rds, transcribe, …); `reset_decodes` after retuning.
+- `decodes` — structured decoder output by kind (ft8, wspr, aprs, adsb, ais, pager, cw, fldigi, rds, transcribe, trunk_text, …), newest 100 by default — page long logs with `limit` / `since_ms` / `query`; `reset_decodes` after retuning.
+- `transcripts` — the on-disk history of every trunk-call (`trunk_text`) and live voice (`transcribe`) transcript, beyond what `decodes` holds: a time window + text `query` ("what happened overnight").
 - `decoded_image` — a picture an image decoder made (WEFAX chart from the `wefax` preset), returned as an image you can read; list them with `decodes kind=image`.
 - `await_events` — block until the next record of a kind lands (event plane; no polling or sleeping); also `jobs/<id>` for captures.
 - `spot_map` — where FT8/FT4/WSPR stations heard are: map card + distance/bearing table.
-- `transcribe` — speech-to-text on a voice preset.
+- `transcribe` — speech-to-text on a voice preset (English).
+- `listen_foreign` — a station that isn't in English: records the current audio, returns its language and transcript in its own script (multilingual Whisper); translate it for the user.
 - `logs` — the daemon's recent log lines (raw decoder text, warnings, errors) by target.
 
 Change the graph

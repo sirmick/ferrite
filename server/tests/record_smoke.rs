@@ -91,6 +91,9 @@ mod routes;
 #[path = "../src/radio_memory.rs"]
 #[allow(dead_code)]
 mod radio_memory;
+#[path = "../src/transcript_log.rs"]
+#[allow(dead_code)]
+mod transcript_log;
 #[path = "../src/trs.rs"]
 #[allow(dead_code)]
 mod trs;

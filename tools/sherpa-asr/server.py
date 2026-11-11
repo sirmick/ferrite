@@ -93,6 +93,13 @@ SAMPLE_RATE = 16000
 # often came back blank), and a whisper of dither fills dsd-fme's exact
 # digital-zero padding (log-mel of true silence upsets the model). 29 of
 # 31 calls then gave text, at ~0.02× real time.
+#
+# {"offline": true, "model": "whisper", …} uses multilingual Whisper
+# instead (SHERPA_ASR_WHISPER_MODEL_DIR): the reply adds `language`
+# (most-heard ISO code) and per-segment `lang`, text in the native
+# script — Chinese and Vietnamese AM stations in San Jose, for one. The
+# caller translates (the AI does it well; Whisper's own translate task
+# looped on this audio).
 
 OFFLINE_CONCURRENCY = int(os.environ.get("SHERPA_ASR_OFFLINE_JOBS", "2"))
 # Utterance splitting: 20 ms frames above this RMS are speech; a pause of
@@ -115,6 +122,55 @@ def build_offline_recognizer():
         num_threads=threads,
         provider="cpu",
     )
+
+
+def build_whisper_recognizer():
+    """Multilingual Whisper for foreign-language clips (language ID +
+    native-script text), when SHERPA_ASR_WHISPER_MODEL_DIR points at a
+    sherpa-onnx Whisper export (setup.sh SHERPA_ASR_WHISPER=1)."""
+    d = os.environ.get("SHERPA_ASR_WHISPER_MODEL_DIR")
+    if not d or not os.path.isdir(d):
+        return None
+    pick = lambda part: sorted(glob.glob(os.path.join(d, f"*-{part}.int8.onnx")) or glob.glob(os.path.join(d, f"*-{part}.onnx")))[0]
+    tokens = sorted(glob.glob(os.path.join(d, "*-tokens.txt")))[0]
+    return sherpa_onnx.OfflineRecognizer.from_whisper(
+        encoder=pick("encoder"),
+        decoder=pick("decoder"),
+        tokens=tokens,
+        language="",  # auto-detect
+        task="transcribe",
+        num_threads=int(os.environ.get("SHERPA_ASR_OFFLINE_THREADS", "4")),
+    )
+
+
+# Whisper decodes ≤30 s at a time: utterances are merged up to this.
+WHISPER_CHUNK_S = 25.0
+
+
+def whisper_clip(rec, x: np.ndarray, rate: int) -> dict:
+    """Language-ID + native transcript, utterance groups of ≤25 s."""
+    chunks, cur_t0, cur = [], None, []
+    for t0, seg in utterances(x, rate):
+        if cur and (sum(len(c) for c in cur) + len(seg)) / rate > WHISPER_CHUNK_S:
+            chunks.append((cur_t0, np.concatenate(cur)))
+            cur, cur_t0 = [], None
+        if cur_t0 is None:
+            cur_t0 = t0
+        cur.append(seg[: int(WHISPER_CHUNK_S * rate)])
+    if cur:
+        chunks.append((cur_t0, np.concatenate(cur)))
+    segments, langs = [], {}
+    for t0, seg in chunks:
+        st = rec.create_stream()
+        st.accept_waveform(rate, seg)
+        rec.decode_stream(st)
+        text = st.result.text.strip()
+        lang = getattr(st.result, "lang", "") or ""
+        if text:
+            segments.append({"t0": round(t0, 2), "t1": round(t0 + len(seg) / rate, 2), "lang": lang, "text": text})
+            langs[lang] = langs.get(lang, 0) + len(seg)
+    language = max(langs, key=langs.get) if langs else ""
+    return {"language": language, "text": " ".join(s["text"] for s in segments), "segments": segments}
 
 
 def utterances(x: np.ndarray, rate: int):
@@ -162,7 +218,7 @@ def transcribe_clip(rec, x: np.ndarray, rate: int) -> dict:
     return {"text": " ".join(s["text"] for s in segments), "segments": segments}
 
 
-async def handle_offline(ws, rec, gate: asyncio.Semaphore, rate: int):
+async def handle_offline(ws, rec, gate: asyncio.Semaphore, rate: int, model: str = "parakeet", whisper=None):
     chunks = []
     async for msg in ws:
         if isinstance(msg, (bytes, bytearray)):
@@ -175,6 +231,14 @@ async def handle_offline(ws, rec, gate: asyncio.Semaphore, rate: int):
         if obj.get("end"):
             break
     x = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+    if model == "whisper":
+        if whisper is None:
+            await ws.send(json.dumps({"final": True, "offline": True, "error": "no multilingual model loaded (SHERPA_ASR_WHISPER_MODEL_DIR)"}))
+            return
+        async with gate:
+            out = await asyncio.to_thread(whisper_clip, whisper, x, rate)
+        await ws.send(json.dumps({"final": True, "offline": True, "model": "whisper", "seconds": round(len(x) / max(rate, 1), 2), **out}))
+        return
     if rec is None:
         await ws.send(json.dumps({"final": True, "offline": True, "error": "no offline model loaded (SHERPA_ASR_OFFLINE_MODEL_DIR)"}))
         return
@@ -231,7 +295,7 @@ class Resampler:
         return out
 
 
-async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer, offline=None, gate=None):
+async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer, offline=None, gate=None, whisper=None):
     # The hello decides the mode: {"offline": true, …} = one whole clip.
     first = await ws.recv()
     hello = {}
@@ -241,7 +305,10 @@ async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer, offline=None, gat
         except Exception:
             hello = {}
     if hello.get("offline"):
-        await handle_offline(ws, offline, gate, max(1, int(hello.get("sample_rate", SAMPLE_RATE))))
+        await handle_offline(
+            ws, offline, gate, max(1, int(hello.get("sample_rate", SAMPLE_RATE))),
+            model=str(hello.get("model", "parakeet")), whisper=whisper,
+        )
         return
     stream = recognizer.create_stream()
     seg_start = 0.0  # seconds of audio consumed at the current segment's start
@@ -297,19 +364,21 @@ async def handle(ws, recognizer: sherpa_onnx.OnlineRecognizer, offline=None, gat
 async def main():
     recognizer = build_recognizer()
     offline = build_offline_recognizer()
+    whisper = build_whisper_recognizer()
     gate = asyncio.Semaphore(OFFLINE_CONCURRENCY)
     host = os.environ.get("SHERPA_ASR_HOST", "127.0.0.1")
     port = int(os.environ.get("SHERPA_ASR_PORT", "10003"))
 
     async def _conn(ws):
         try:
-            await handle(ws, recognizer, offline, gate)
+            await handle(ws, recognizer, offline, gate, whisper)
         except websockets.ConnectionClosed:
             pass
 
     async with websockets.serve(_conn, host, port, max_size=None):
         print(f"sherpa-asr listening ws://{host}:{port}  model={os.environ.get('SHERPA_ASR_MODEL_DIR')}"
-              f"  offline={os.environ.get('SHERPA_ASR_OFFLINE_MODEL_DIR') if offline else 'none'}",
+              f"  offline={os.environ.get('SHERPA_ASR_OFFLINE_MODEL_DIR') if offline else 'none'}"
+              f"  whisper={os.environ.get('SHERPA_ASR_WHISPER_MODEL_DIR') if whisper else 'none'}",
               flush=True)
         await asyncio.Future()
 

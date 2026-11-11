@@ -98,8 +98,10 @@ matters to an agent, status.
     joined as `decodes.text.<kind>`.
 18. **Station table sends FM to B at gain 22, which overloads** (KEZR ~4
     dB over a −45 dBFS floor, no RDS); A at 40 is clean. The agent
-    follows the table by default, so it gets the bad answer first. Open —
-    Mick's call on the table.
+    follows the table by default, so it gets the bad answer first.
+    **Fixed 2026-11-11:** the FM/airband row is now antenna A, gain 40 —
+    the in-app AI's San Jose tour got only fragments from KQED on B 22
+    ("th come", "he went out"); A 40 gives whole sentences.
 19. **Every rebuild = daemon restart = SineSource again**, so each
     iteration needs `device select` before live work (#6 again).
     **Fixed:** a hardware `device select` is saved to

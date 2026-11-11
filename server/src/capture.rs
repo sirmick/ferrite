@@ -335,7 +335,7 @@ pub struct CaptureIqReq {
     pub block: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct CaptureAudioReq {
     /// Optional. Omitted = record the live session as-is (no retune);
     /// given = retune to it first. Required only when the graph has no

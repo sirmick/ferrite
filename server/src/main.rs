@@ -46,6 +46,7 @@ mod device_cache;
 mod emitters;
 mod error;
 mod event_plane;
+mod foreign_api;
 mod frame_bus;
 mod images;
 mod inspect_api;
@@ -576,6 +577,8 @@ async fn main() -> Result<()> {
         )
         .route("/api/trunk/audio/:file", get(trunk_api::get_call_audio))
         .route("/api/trunk/systems", get(trunk_api::get_systems))
+        .route("/api/transcripts", get(routes::get_transcripts))
+        .route("/api/transcribe/foreign", post(foreign_api::post_foreign))
         .route("/api/images/:mode/:file", get(images::get_image))
         .route("/api/decode", post(decode_api::post_decode))
         .route("/api/emitters", get(emitters::get_emitters))

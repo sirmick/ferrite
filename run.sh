@@ -131,8 +131,10 @@ if [ -x tools/sherpa-asr/venv/bin/python ]; then
   # The offline model (trunk-call transcripts), when provisioned with
   # SHERPA_ASR_OFFLINE=1 tools/sherpa-asr/setup.sh.
   SHERPA_OFFLINE_DIR="$(ls -d "$PWD"/tools/sherpa-asr/models/sherpa-onnx-nemo-parakeet-* 2>/dev/null | head -1)"
+  SHERPA_WHISPER_DIR="$(ls -d "$PWD"/tools/sherpa-asr/models/sherpa-onnx-whisper-* 2>/dev/null | head -1)"
   SHERPA_ASR_MODEL_DIR="$SHERPA_MODEL_DIR" SHERPA_ASR_PORT="$FERRITE_SHERPA_PORT" \
     SHERPA_ASR_OFFLINE_MODEL_DIR="$SHERPA_OFFLINE_DIR" \
+    SHERPA_ASR_WHISPER_MODEL_DIR="$SHERPA_WHISPER_DIR" \
     tools/sherpa-asr/venv/bin/python tools/sherpa-asr/server.py \
     > >(prefix '[sherpa  ]') 2> >(prefix '[sherpa  ]' >&2) &
   SHERPA_PID=$!

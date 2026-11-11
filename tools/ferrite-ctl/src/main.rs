@@ -159,6 +159,43 @@ enum Cmd {
     Decodes {
         #[arg(long)]
         kind: Option<String>,
+        /// Newest N `recent` records (0 = all, the CLI default).
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        /// Only records at or after this Unix time, ms.
+        #[arg(long)]
+        since_ms: Option<u64>,
+        /// Only records whose JSON contains this text (case-insensitive).
+        #[arg(long)]
+        query: Option<String>,
+    },
+    /// What a foreign-language station is saying: records the current
+    /// audio and returns its language + native transcript (multilingual
+    /// Whisper) — the MCP `listen_foreign` tool.
+    ListenForeign {
+        /// Seconds to record (default 45, max 120).
+        #[arg(long)]
+        secs: Option<f64>,
+        #[arg(long)]
+        force: bool,
+    },
+    /// The on-disk transcript log (trunk calls / live voice): every
+    /// transcript, beyond the store's last 512 — the MCP `transcripts` tool.
+    Transcripts {
+        /// `trunk_text` (default) or `transcribe`.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Window start, Unix ms (default 24 h before the end).
+        #[arg(long)]
+        since_ms: Option<u64>,
+        #[arg(long)]
+        until_ms: Option<u64>,
+        /// Case-insensitive text match.
+        #[arg(long)]
+        query: Option<String>,
+        /// Newest N (default 200; 0 = all).
+        #[arg(long)]
+        limit: Option<usize>,
     },
     /// Capability schema of the currently-bound source (antennas, gain
     /// ladder, rate/bw/freq ranges, driver settings).
@@ -1258,9 +1295,50 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             emit(&v, json)
         }
         Cmd::Status => emit(&server.status_op().await.map_err(op_err)?, json),
-        Cmd::Decodes { kind } => emit(
+        Cmd::Decodes {
+            kind,
+            limit,
+            since_ms,
+            query,
+        } => emit(
             &server
-                .decodes_op(mcp::DecodesArgs { kind })
+                .decodes_op(mcp::DecodesArgs {
+                    kind,
+                    limit: Some(limit),
+                    since_ms,
+                    since_seq: None,
+                    query,
+                })
+                .await
+                .map_err(op_err)?,
+            json,
+        ),
+        Cmd::ListenForeign { secs, force } => emit(
+            &server
+                .listen_foreign_op(mcp::ListenForeignArgs {
+                    secs,
+                    force,
+                    note: None,
+                })
+                .await
+                .map_err(op_err)?,
+            json,
+        ),
+        Cmd::Transcripts {
+            kind,
+            since_ms,
+            until_ms,
+            query,
+            limit,
+        } => emit(
+            &server
+                .transcripts_op(mcp::TranscriptsArgs {
+                    kind,
+                    since_ms,
+                    until_ms,
+                    query,
+                    limit,
+                })
                 .await
                 .map_err(op_err)?,
             json,
@@ -2079,6 +2157,8 @@ async fn capture(cmd: CaptureCmd, server: &FerriteServer, json: bool) -> Result<
             let snap = server
                 .decodes_op(mcp::DecodesArgs {
                     kind: Some("jobs".into()),
+                    limit: Some(0),
+                    ..mcp::DecodesArgs::default()
                 })
                 .await
                 .map_err(op_err)?;
