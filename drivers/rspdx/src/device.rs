@@ -9,7 +9,9 @@ use std::time::Duration;
 use nusb::transfer::{Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Recipient};
 use nusb::{Endpoint, Interface, MaybeFuture};
 
-use crate::protocol::{self as p, AdcConfig, Bandwidth, Format, FrontEnd, LnaStep, Segment};
+use crate::protocol::{
+    self as p, AdcConfig, Bandwidth, Format, FrontEnd, LnaStep, LoMode, Segment,
+};
 
 pub const VENDOR_ID: u16 = 0x1df7;
 pub const PRODUCT_ID: u16 = 0x3030;
@@ -52,6 +54,8 @@ pub struct Config {
     pub hdr: bool,
     /// Reference correction in ppm (positive = crystal runs fast).
     pub ppm: f64,
+    /// Up-converter LO for the mixer bands (HF, 250–420 MHz).
+    pub lo_mode: LoMode,
 }
 
 impl Default for Config {
@@ -65,6 +69,7 @@ impl Default for Config {
             front_end: FrontEnd::default(),
             hdr: false,
             ppm: 0.0,
+            lo_mode: LoMode::Auto,
         }
     }
 }
@@ -96,10 +101,12 @@ pub struct Stats {
 
 /// An opened RSPdx.
 pub struct RspDx {
+    device: nusb::Device,
     iface: Interface,
     serial: String,
     cfg: Config,
-    seg_id: Option<u8>,
+    /// (segment, harmonic, hdr) of the last band block; a change forces a new one.
+    band_key: Option<(u8, Option<u32>, bool)>,
     adc: AdcConfig,
     format: Arc<AtomicU8>,
     stats: Arc<Stats>,
@@ -124,6 +131,31 @@ pub fn list() -> Result<Vec<(String, u8, Option<String>)>> {
 impl RspDx {
     /// Open the first RSPdx (or the one whose serial matches).
     pub fn open(serial: Option<&str>) -> Result<Self> {
+        let dev = Self::open_once(serial)?;
+        if dev.probe().is_ok() {
+            return Ok(dev);
+        }
+        // A host that vanished mid-stream (no STOP) leaves the firmware
+        // wedged: control transfers fail with EPROTO until a USB reset.
+        log::warn!(
+            "rspdx {}: not responding, resetting the USB device",
+            dev.serial
+        );
+        let target = dev.serial.clone();
+        let reset = dev.device.reset();
+        drop(dev);
+        reset.wait()?;
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Ok(d) = Self::open_once(Some(&target)) {
+                d.probe()?;
+                return Ok(d);
+            }
+        }
+        Err(Error::NotFound)
+    }
+
+    fn open_once(serial: Option<&str>) -> Result<Self> {
         let info = nusb::list_devices()
             .wait()?
             .find(|d| {
@@ -138,15 +170,23 @@ impl RspDx {
         let cfg = Config::default();
         let adc = p::adc_config(cfg.sample_rate_hz, cfg.ref_hz(), true);
         Ok(Self {
+            device,
             iface,
             serial,
             cfg,
-            seg_id: None,
+            band_key: None,
             adc,
             format: Arc::new(AtomicU8::new(fmt_code(adc.format))),
             stats: Arc::new(Stats::default()),
             running: false,
         })
+    }
+
+    /// Liveness check: halt any stream an earlier process left running,
+    /// then the API's harmless 1-byte read (request 0x48).
+    fn probe(&self) -> Result<()> {
+        self.vendor_out(p::REQ_STOP, 0, 0)?;
+        self.vendor_in(p::REQ_UNKNOWN_48, 0, 0, 1).map(|_| ())
     }
 
     #[must_use]
@@ -267,7 +307,7 @@ impl RspDx {
 
     fn synth(&self, seg: &Segment) -> (u32, u32) {
         p::synth_words(
-            p::vco_hz(seg, self.cfg.freq_hz),
+            p::vco_hz(seg, self.cfg.freq_hz, self.cfg.lo_mode),
             seg.lo_div,
             self.cfg.ref_hz(),
         )
@@ -278,8 +318,9 @@ impl RspDx {
         let seg = p::segment_for(self.cfg.freq_hz);
         let st = self.step()?;
         let bw = self.cfg.bw();
-        let hdr = self.cfg.hdr && self.cfg.freq_hz < 2e6;
-        let t0 = p::t0_word(seg, bw, hdr);
+        let hdr = self.hdr_active();
+        let t0 = p::t0_word(seg, bw, hdr, self.cfg.lo_mode);
+        let n = p::harmonic(seg, self.cfg.lo_mode);
         let (t2, t3) = self.synth(seg);
         // The API first writes reg 0 with the default (5 x 24 MHz) harmonic.
         self.spi(t0 & !(7 << 17) | (2 << 17))?;
@@ -290,7 +331,7 @@ impl RspDx {
         self.wreg(self.reg8())?;
         self.spi(t3)?;
         self.spi(t2)?;
-        if matches!(seg.plan, p::LoPlan::DownConvert(n) if n != 5) {
+        if n.is_some_and(|n| n != 5) {
             // Up-converter at 6/7 x 24 MHz: calibrate, then programme reg 0xE.
             self.spi(p::TC_CAL)?;
             self.spi(0)?;
@@ -305,8 +346,20 @@ impl RspDx {
             self.spi(p::TE_DEFAULT)?;
         }
         self.write_gain(seg)?;
-        self.seg_id = Some(seg.id);
+        self.band_key = Some(self.band_key_for(seg));
         Ok(())
+    }
+
+    fn hdr_active(&self) -> bool {
+        self.cfg.hdr && self.cfg.freq_hz < 2e6
+    }
+
+    fn band_key_for(&self, seg: &Segment) -> (u8, Option<u32>, bool) {
+        (
+            seg.id,
+            p::harmonic(seg, self.cfg.lo_mode),
+            self.hdr_active(),
+        )
     }
 
     fn write_adc(&mut self, init: bool) -> Result<()> {
@@ -321,7 +374,46 @@ impl RspDx {
     // ---- public control ----
 
     /// Power up and start streaming with `cfg`. Returns the sample reader.
+    ///
+    /// If the first bulk transfer faults (the bridge is wedged by a reader
+    /// that died mid-stream: control still answers, bulk does not), the
+    /// device is USB-reset, re-opened and started once more.
     pub fn start(&mut self, cfg: Config) -> Result<Rx> {
+        let first = self
+            .start_once(cfg)
+            .and_then(|mut rx| rx.prime(Duration::from_millis(500)).map(|()| rx));
+        match first {
+            Ok(rx) => return Ok(rx),
+            Err(e) => log::warn!(
+                "rspdx {}: start failed ({e}); resetting the device",
+                self.serial
+            ),
+        }
+        self.running = false;
+        self.reset_and_reopen()?;
+        let mut rx = self.start_once(cfg)?;
+        rx.prime(Duration::from_millis(500))?;
+        Ok(rx)
+    }
+
+    fn reset_and_reopen(&mut self) -> Result<()> {
+        let serial = self.serial.clone();
+        self.device.reset().wait()?;
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Ok(fresh) = Self::open_once(Some(&serial)) {
+                let stats = self.stats.clone();
+                let format = self.format.clone();
+                *self = fresh;
+                self.stats = stats;
+                self.format = format;
+                return Ok(());
+            }
+        }
+        Err(Error::NotFound)
+    }
+
+    fn start_once(&mut self, cfg: Config) -> Result<Rx> {
         self.cfg = cfg;
         self.step()?;
         self.wreg(self.reg8())?;
@@ -343,23 +435,30 @@ impl RspDx {
         self.wreg(self.adc.reg4)?;
         self.wreg(self.adc.reg3)?;
 
-        let ep = self.iface.endpoint::<Bulk, In>(BULK_EP)?;
+        let mut ep = self.iface.endpoint::<Bulk, In>(BULK_EP)?;
+        // A process killed mid-stream leaves the endpoint halted; clear it
+        // so the next open always starts clean.
+        ep.clear_halt().wait()?;
+        // START, STOP, START, exactly as the API does: flushes whatever a
+        // previous, uncleanly-ended session left in the bridge.
+        self.vendor_out(p::REQ_START, 0, 0)?;
+        self.vendor_out(p::REQ_STOP, 0, 0)?;
         let rx = Rx::new(ep, self.format.clone(), self.stats.clone());
         self.vendor_out(p::REQ_START, 0, 0)?;
         self.running = true;
         Ok(rx)
     }
 
+    /// Retune. Bands have 19–28 LNA states; a state past the new band's
+    /// ladder is clamped to its last (most attenuating) step.
     pub fn set_frequency(&mut self, hz: f64) -> Result<()> {
-        let old = self.cfg;
         self.cfg.freq_hz = hz;
-        if let Err(e) = self.step() {
-            self.cfg = old;
-            return Err(e);
+        self.clamp_lna();
+        if !self.running {
+            return Ok(());
         }
         let seg = p::segment_for(hz);
-        let hdr_edge = old.hdr && ((old.freq_hz < 2e6) != (hz < 2e6));
-        if self.seg_id == Some(seg.id) && !hdr_edge {
+        if self.band_key == Some(self.band_key_for(seg)) {
             let (t2, t3) = self.synth(seg);
             self.spi(t3)?;
             self.spi(t2)
@@ -376,29 +475,70 @@ impl RspDx {
             self.cfg = old;
             return Err(e);
         }
+        if !self.running {
+            return Ok(());
+        }
         self.write_gain(p::segment_for(self.cfg.freq_hz))
     }
 
     pub fn set_front_end(&mut self, fe: FrontEnd) -> Result<()> {
         self.cfg.front_end = fe;
+        if !self.running {
+            return Ok(());
+        }
         let st = self.step()?;
         self.gpio(p::GPIO_PORT_A, fe.port_a(st.port_a))
     }
 
     pub fn set_bandwidth(&mut self, bw: Option<Bandwidth>) -> Result<()> {
         self.cfg.bandwidth = bw;
+        if !self.running {
+            return Ok(());
+        }
         let seg = p::segment_for(self.cfg.freq_hz);
         self.spi(p::t0_word(
             seg,
             self.cfg.bw(),
-            self.cfg.hdr && self.cfg.freq_hz < 2e6,
+            self.hdr_active(),
+            self.cfg.lo_mode,
         ))
+    }
+
+    /// Select the up-converter LO for the mixer bands; re-programmes the band.
+    pub fn set_lo_mode(&mut self, lo: LoMode) -> Result<()> {
+        self.cfg.lo_mode = lo;
+        if self.running {
+            self.write_band()?;
+        }
+        Ok(())
+    }
+
+    /// Reference correction (ppm): rescales both PLLs.
+    pub fn set_ppm(&mut self, ppm: f64) -> Result<()> {
+        self.cfg.ppm = ppm;
+        if self.running {
+            self.write_band()?;
+            self.set_sample_rate(self.cfg.sample_rate_hz)?;
+        }
+        Ok(())
+    }
+
+    /// Number of LNA states at the current frequency / HDR setting.
+    #[must_use]
+    pub fn lna_states(&self) -> usize {
+        self.cfg.ladder().len()
+    }
+
+    fn clamp_lna(&mut self) {
+        let max = self.cfg.ladder().len().saturating_sub(1);
+        self.cfg.lna_state = self.cfg.lna_state.min(u8::try_from(max).unwrap_or(u8::MAX));
     }
 
     pub fn set_hdr(&mut self, on: bool) -> Result<()> {
         self.cfg.hdr = on;
-        if self.step().is_err() {
-            self.cfg.lna_state = 0;
+        self.clamp_lna();
+        if !self.running {
+            return Ok(());
         }
         self.write_band()
     }
@@ -406,14 +546,14 @@ impl RspDx {
     /// Change the ADC rate; the stream restarts (sample counter resets).
     pub fn set_sample_rate(&mut self, fs_hz: f64) -> Result<()> {
         self.cfg.sample_rate_hz = fs_hz;
-        if self.running {
-            self.vendor_out(p::REQ_STOP, 0, 0)?;
+        if !self.running {
+            self.adc = p::adc_config(fs_hz, self.cfg.ref_hz(), true);
+            return Ok(());
         }
+        self.vendor_out(p::REQ_STOP, 0, 0)?;
         self.wreg(p::REG3_OFF)?;
         self.write_adc(false)?;
-        if self.running {
-            self.vendor_out(p::REQ_START, 0, 0)?;
-        }
+        self.vendor_out(p::REQ_START, 0, 0)?;
         self.write_gain(p::segment_for(self.cfg.freq_hz))
     }
 
@@ -434,7 +574,7 @@ impl RspDx {
         self.spi(0x0000_800e)?;
         self.wreg(p::REG3_SHUTDOWN)?;
         self.wreg(0x0000_0405)?;
-        self.seg_id = None;
+        self.band_key = None;
         Ok(())
     }
 }
@@ -484,6 +624,8 @@ pub struct Rx {
     format: Arc<AtomicU8>,
     stats: Arc<Stats>,
     next: Option<u32>,
+    /// First completions, held back by `prime` and handed out by `read`.
+    stash: std::collections::VecDeque<nusb::transfer::Completion>,
 }
 
 impl Rx {
@@ -497,16 +639,36 @@ impl Rx {
             format,
             stats,
             next: None,
+            stash: std::collections::VecDeque::new(),
         }
+    }
+
+    /// Check the first few transfers. A wedged bridge can still deliver one
+    /// or two buffers of stale data before it faults, so one is not enough.
+    fn prime(&mut self, timeout: Duration) -> Result<()> {
+        for _ in 0..4 {
+            let c = self
+                .ep
+                .wait_next_complete(timeout)
+                .ok_or(Error::NotStreaming)?;
+            c.status?;
+            self.stash.push_back(c);
+            let b = self.ep.allocate(XFER_LEN);
+            self.ep.submit(b);
+        }
+        Ok(())
     }
 
     /// Wait for the next completed transfer and append its samples to `out`
     /// as interleaved I/Q int16 (full-scale, like the official API).
     pub fn read(&mut self, out: &mut Vec<i16>, timeout: Duration) -> Result<Block> {
-        let c = self
-            .ep
-            .wait_next_complete(timeout)
-            .ok_or(Error::NotStreaming)?;
+        let c = match self.stash.pop_front() {
+            Some(c) => c,
+            None => self
+                .ep
+                .wait_next_complete(timeout)
+                .ok_or(Error::NotStreaming)?,
+        };
         let mut blk = Block::default();
         let res = c.status;
         let len = c.actual_len;
@@ -545,6 +707,9 @@ impl Rx {
     }
 
     fn resubmit(&mut self, mut buf: Buffer) {
+        if self.ep.pending() >= XFERS_IN_FLIGHT {
+            return; // a primed buffer: the queue is already full
+        }
         buf.clear();
         buf.set_requested_len(XFER_LEN);
         self.ep.submit(buf);

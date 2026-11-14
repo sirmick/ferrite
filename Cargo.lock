@@ -2436,6 +2436,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rspdx-soapy"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "rspdx",
+]
+
+[[package]]
 name = "rumqttc"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

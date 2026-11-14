@@ -10,4 +10,4 @@ pub mod protocol;
 pub mod tables;
 
 pub use device::{list, Block, Config, Error, Result, RspDx, Rx, Stats};
-pub use protocol::{Antenna, Bandwidth, FrontEnd};
+pub use protocol::{Antenna, Bandwidth, FrontEnd, LoMode};

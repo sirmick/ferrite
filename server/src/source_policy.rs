@@ -115,7 +115,7 @@ pub fn apply(current: &SourceConfig, next: &mut SourceConfig, caps: &DeviceCapab
     // retune. (Re-deriving on every patch reverted it, and the revert's
     // settings change restarted the stream under the snapshot, which then
     // recorded nothing.)
-    if caps.driver_key.eq_ignore_ascii_case("sdrplay") {
+    if ferrite_sdr_tables::policy_family(&caps.driver_key) == "sdrplay" {
         let center = params.get("center_freq_hz").and_then(Value::as_f64);
         let rate_now = params.get("sample_rate_hz").and_then(Value::as_f64);
         let span_moved =

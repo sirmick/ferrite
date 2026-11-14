@@ -19,6 +19,7 @@ members = [
     "runtime",
     "sdr-tables",
     "drivers/rspdx",
+    "drivers/rspdx-soapy",
     "tools/ferrite-ctl",
 ]
 

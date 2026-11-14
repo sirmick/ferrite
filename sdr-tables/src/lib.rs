@@ -53,7 +53,7 @@ pub const IF_FILTER_LADDERS: &[(&str, &[i64])] = &[
 /// is below the smallest rung. Case-insensitive on the driver key.
 #[must_use]
 pub fn recommended_bandwidth_for(driver: &str, rate_hz: f64) -> Option<f64> {
-    let key = driver.to_ascii_lowercase();
+    let key = policy_family(driver);
     let ladder = IF_FILTER_LADDERS
         .iter()
         .find(|(k, _)| *k == key)
@@ -152,7 +152,7 @@ pub struct RateProfile {
 }
 
 fn rate_profile_for(driver: &str) -> Option<RateProfile> {
-    let key = driver.to_ascii_lowercase();
+    let key = policy_family(driver);
     SDR_RATE_PROFILES
         .iter()
         .find(|(k, _)| *k == key)
@@ -280,9 +280,20 @@ pub fn with_remote_driver_hint(args: &str, probed_driver_key: &str) -> Option<St
 #[must_use]
 pub fn driver_key(args: &str) -> String {
     let a = args.trim();
-    driver_arg(a)
-        .unwrap_or(if a.contains('=') { "" } else { a })
-        .to_ascii_lowercase()
+    policy_family(driver_arg(a).unwrap_or(if a.contains('=') { "" } else { a }))
+}
+
+/// The policy-table key for a Soapy driver name, lowercased. Drivers that
+/// stand in for another module share its tables: `rspdx` (the open,
+/// reverse-engineered RSPdx driver in `drivers/rspdx-soapy`) presents the
+/// same gain elements and settings as SoapySDRPlay3, so it is `sdrplay`.
+#[must_use]
+pub fn policy_family(driver_key: &str) -> String {
+    let key = driver_key.trim().to_ascii_lowercase();
+    match key.as_str() {
+        "rspdx" => "sdrplay".to_string(),
+        _ => key,
+    }
 }
 
 // ── Per-driver policy tables ────────────────────────────────────────────
@@ -300,7 +311,7 @@ pub fn driver_key(args: &str) -> String {
 /// hardware. Keyed case-insensitively.
 #[must_use]
 pub fn tune_offset_ratio_for(driver_key: &str) -> f64 {
-    match driver_key.to_ascii_lowercase().as_str() {
+    match policy_family(driver_key).as_str() {
         // No hardware DC correction — the dodge is the only fix.
         "hackrf" => 0.7,
         // Zero-IF above ~30 MHz; the dodge complements `dc_offset_correction`
@@ -323,7 +334,7 @@ pub fn dc_block_default_enabled(driver_key: &str) -> bool {
     // Case-insensitive like every other table: a probed `driver_key`
     // arrives as the module spells it (`SDRplay` via SoapyRemote's
     // proxy, `sdrplay` from the local module).
-    !driver_key.eq_ignore_ascii_case("sdrplay")
+    policy_family(driver_key) != "sdrplay"
 }
 
 /// Driver settings (`writeSetting` keys) whose value *is* a realised gain
@@ -334,7 +345,7 @@ pub fn dc_block_default_enabled(driver_key: &str) -> bool {
 /// as the `RFGR` element (an index, not dB).
 #[must_use]
 pub fn setting_gain_element(driver_key: &str, setting: &str) -> Option<&'static str> {
-    match (driver_key.to_ascii_lowercase().as_str(), setting) {
+    match (policy_family(driver_key).as_str(), setting) {
         ("sdrplay", "rfgain_sel") => Some("RFGR"),
         _ => None,
     }
@@ -828,6 +839,17 @@ mod tests {
         assert_eq!(driver_arg("serial=abc123"), None);
         assert_eq!(driver_arg(""), None);
         assert_eq!(driver_arg("driver="), None);
+    }
+
+    #[test]
+    fn open_rspdx_driver_shares_sdrplay_policy() {
+        assert_eq!(driver_key("driver=rspdx,serial=224001D748"), "sdrplay");
+        assert_eq!(policy_family("RSPDX"), "sdrplay");
+        assert!(!dc_block_default_enabled("rspdx"));
+        assert_eq!(tune_offset_ratio_for("rspdx"), 0.7);
+        assert_eq!(max_sample_rate_for("rspdx"), Some(10_000_000.0));
+        assert_eq!(setting_gain_element("rspdx", "rfgain_sel"), Some("RFGR"));
+        assert_eq!(policy_family("rtlsdr"), "rtlsdr");
     }
 
     #[test]

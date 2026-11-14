@@ -105,15 +105,48 @@ const MODE_B3: u32 = 0x440;
 const MODE_B45: u32 = 0x480;
 const MODE_BL: u32 = 0x500;
 
-/// How the tuner LO relates to the wanted frequency.
+/// How the tuner LO relates to the wanted frequency. The mixer variants carry
+/// the up-converter harmonic (n x 24 MHz) the API picks in LO mode "auto".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoPlan {
     /// VCO = f * lo_div.
     Direct,
-    /// HF: VCO = (f + 120 MHz) * 16 (the up-converter mixes the input up).
-    UpConvert,
-    /// 250–420 MHz: VCO = (f - n * 24 MHz) * 16, n = 5, 6, 7.
+    /// HF: VCO = (f + n * 24 MHz) * 16 (the up-converter mixes the input up).
+    UpConvert(u32),
+    /// 250–420 MHz: VCO = (f - n * 24 MHz) * 16.
     DownConvert(u32),
+}
+
+/// The API's `loMode`: which up-converter LO (n x 24 MHz) the mixer path
+/// uses. Forcing one applies to every mixer segment (HF and 250–420 MHz);
+/// direct-conversion bands ignore it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LoMode {
+    #[default]
+    Auto,
+    Mhz120,
+    Mhz144,
+    Mhz168,
+}
+
+impl LoMode {
+    fn forced(self) -> Option<u32> {
+        match self {
+            LoMode::Auto => None,
+            LoMode::Mhz120 => Some(5),
+            LoMode::Mhz144 => Some(6),
+            LoMode::Mhz168 => Some(7),
+        }
+    }
+}
+
+/// Up-converter harmonic for a segment, `None` for direct-conversion bands.
+#[must_use]
+pub fn harmonic(seg: &Segment, lo: LoMode) -> Option<u32> {
+    match seg.plan {
+        LoPlan::Direct => None,
+        LoPlan::UpConvert(n) | LoPlan::DownConvert(n) => Some(lo.forced().unwrap_or(n)),
+    }
 }
 
 /// One contiguous front-end segment: same tuner mode, preselector and LNA ladder.
@@ -154,7 +187,7 @@ pub const SEGMENTS: [Segment; 16] = [
         0.5e6,
         MODE_AM_UP,
         16,
-        LoPlan::UpConvert,
+        LoPlan::UpConvert(5),
         0x03,
         tables::LF_0_0M5
     ),
@@ -164,7 +197,7 @@ pub const SEGMENTS: [Segment; 16] = [
         2e6,
         MODE_AM_UP,
         16,
-        LoPlan::UpConvert,
+        LoPlan::UpConvert(5),
         0x01,
         tables::HF_0M5_2M
     ),
@@ -174,7 +207,7 @@ pub const SEGMENTS: [Segment; 16] = [
         12e6,
         MODE_AM_UP,
         16,
-        LoPlan::UpConvert,
+        LoPlan::UpConvert(5),
         0x00,
         tables::HF_2_12M
     ),
@@ -184,7 +217,7 @@ pub const SEGMENTS: [Segment; 16] = [
         30e6,
         MODE_AM_UP,
         16,
-        LoPlan::UpConvert,
+        LoPlan::UpConvert(5),
         0x02,
         tables::HF_12_30M
     ),
@@ -194,7 +227,7 @@ pub const SEGMENTS: [Segment; 16] = [
         50e6,
         MODE_AM_UP,
         16,
-        LoPlan::UpConvert,
+        LoPlan::UpConvert(5),
         0x01,
         tables::HF_30_50M
     ),
@@ -204,7 +237,7 @@ pub const SEGMENTS: [Segment; 16] = [
         60e6,
         MODE_AM_UP,
         16,
-        LoPlan::UpConvert,
+        LoPlan::UpConvert(5),
         0x01,
         tables::HF_50_60M
     ),
@@ -362,12 +395,9 @@ impl Bandwidth {
 /// MSi001 reg 0: band mode, IF mode (3 = zero IF, 0 = HDR path), bandwidth,
 /// up-converter harmonic select (bits 19:17; 2 = 5 * 24 MHz).
 #[must_use]
-pub fn t0_word(seg: &Segment, bw: Bandwidth, hdr: bool) -> u32 {
+pub fn t0_word(seg: &Segment, bw: Bandwidth, hdr: bool, lo: LoMode) -> u32 {
     let if_mode: u32 = if hdr { 0 } else { 3 };
-    let harmonic_sel: u32 = match seg.plan {
-        LoPlan::DownConvert(n) => 7 - n,
-        _ => 2,
-    };
+    let harmonic_sel: u32 = harmonic(seg, lo).map_or(2, |n| 7 - n);
     seg.mode | (if_mode << 12) | ((bw as u32) << 14) | (harmonic_sel << 17)
 }
 
@@ -378,11 +408,12 @@ pub const T6_WORD: u32 = 0x0020_0016;
 
 /// The LO the tuner must synthesise for a wanted centre frequency.
 #[must_use]
-pub fn vco_hz(seg: &Segment, freq_hz: f64) -> f64 {
+pub fn vco_hz(seg: &Segment, freq_hz: f64, lo: LoMode) -> f64 {
+    let n = f64::from(harmonic(seg, lo).unwrap_or(0));
     let f = match seg.plan {
         LoPlan::Direct => freq_hz,
-        LoPlan::UpConvert => freq_hz + 120e6,
-        LoPlan::DownConvert(n) => freq_hz - f64::from(n) * F_REF,
+        LoPlan::UpConvert(_) => freq_hz + n * F_REF,
+        LoPlan::DownConvert(_) => freq_hz - n * F_REF,
     };
     f * f64::from(seg.lo_div)
 }
@@ -638,7 +669,7 @@ mod tests {
 
     fn tune(f: f64) -> (u32, u32) {
         let s = segment_for(f);
-        synth_words(vco_hz(s, f), s.lo_div, F_REF)
+        synth_words(vco_hz(s, f, LoMode::Auto), s.lo_div, F_REF)
     }
 
     #[test]
@@ -701,13 +732,43 @@ mod tests {
             (700e6, 0x043480),
             (1.5e9, 0x043500),
         ] {
-            assert_eq!(t0_word(segment_for(f), bw, false), t0, "freq {f}");
+            assert_eq!(
+                t0_word(segment_for(f), bw, false, LoMode::Auto),
+                t0,
+                "freq {f}"
+            );
         }
         assert_eq!(
-            t0_word(segment_for(100e6), Bandwidth::Mhz8, false),
+            t0_word(segment_for(100e6), Bandwidth::Mhz8, false, LoMode::Auto),
             0x05f420
         );
-        assert_eq!(t0_word(segment_for(1e6), bw, true), 0x040e10);
+        assert_eq!(t0_word(segment_for(1e6), bw, true, LoMode::Auto), 0x040e10);
+    }
+
+    #[test]
+    fn lo_modes_match_api_captures() {
+        // (lo mode, freq, T0, T2) from the forced-LO-mode capture (s17).
+        let cases: &[(LoMode, f64, u32, u32)] = &[
+            (LoMode::Mhz120, 1e6, 0x043e10, 0x141f32),
+            (LoMode::Mhz120, 419e6, 0x043e10, 0x319c32),
+            (LoMode::Mhz144, 1e6, 0x023e10, 0x181f32),
+            (LoMode::Mhz144, 55e6, 0x023e10, 0x211f32),
+            (LoMode::Mhz144, 255e6, 0x023e10, 0x125db2),
+            (LoMode::Mhz168, 7e6, 0x003e10, 0x1d1f32),
+            (LoMode::Mhz168, 255e6, 0x003e10, 0x0e5db2),
+            (LoMode::Mhz168, 200e6, 0x043440, 0x213e72),
+            (LoMode::Auto, 376e6, 0x023e10, 0x267cf2),
+            (LoMode::Auto, 396e6, 0x003e10, 0x25bb72),
+        ];
+        for &(lo, f, t0, t2) in cases {
+            let s = segment_for(f);
+            assert_eq!(t0_word(s, Bandwidth::Khz200, false, lo), t0, "{lo:?} {f}");
+            assert_eq!(
+                synth_words(vco_hz(s, f, lo), s.lo_div, F_REF).0,
+                t2,
+                "{lo:?} {f}"
+            );
+        }
     }
 
     #[test]
