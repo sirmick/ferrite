@@ -1,0 +1,10 @@
+pre fs 6000000
+pre freq 1500000
+pre lna 0
+pre gr 40
+pre dc 0
+pre iq 0
+pre hdr 1
+init
+sleep 600
+uninit

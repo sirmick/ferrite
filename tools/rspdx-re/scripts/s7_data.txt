@@ -1,0 +1,27 @@
+pre fs 2000000
+pre freq 100300000
+pre lna 0
+pre gr 40
+pre dc 0
+pre iq 0
+init
+sleep 300
+fs 2000000
+sleep 400
+dump captures/s7_2000000.iq 400000
+fs 2400000
+sleep 400
+dump captures/s7_2400000.iq 400000
+fs 4000000
+sleep 400
+dump captures/s7_4000000.iq 400000
+fs 7000000
+sleep 400
+dump captures/s7_7000000.iq 400000
+fs 8500000
+sleep 400
+dump captures/s7_8500000.iq 400000
+fs 10000000
+sleep 400
+dump captures/s7_10000000.iq 400000
+uninit

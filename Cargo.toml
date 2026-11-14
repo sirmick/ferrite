@@ -18,6 +18,7 @@ members = [
     "blocks/native/whisper",
     "runtime",
     "sdr-tables",
+    "drivers/rspdx",
     "tools/ferrite-ctl",
 ]
 
