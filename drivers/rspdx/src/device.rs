@@ -35,6 +35,84 @@ pub enum Error {
     LnaRange { state: u8, max: usize, freq_hz: f64 },
     #[error("not streaming")]
     NotStreaming,
+    #[error("RSPdx needs its firmware loaded (fresh power-up) but none was found at {0}; run tools/rspdx-fwcutter.sh")]
+    NoFirmware(String),
+    #[error("firmware image: {0}")]
+    Firmware(String),
+}
+
+/// bcdDevice of a bridge running the RSPdx firmware; a fresh power-up
+/// enumerates as 3030 / 2.00 with no serial until the firmware is loaded.
+const FW_RUNNING_BCD: u16 = 0x0207;
+const FW_LEN: usize = 6083;
+
+/// Where the firmware image is read from: `$RSPDX_FIRMWARE`, else
+/// `$XDG_DATA_HOME/rspdx/rspdx-fw.bin` (`~/.local/share/...`), else
+/// `/usr/share/rspdx/rspdx-fw.bin`.
+#[must_use]
+pub fn firmware_path() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("RSPDX_FIRMWARE") {
+        return p.into();
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
+        });
+    if let Some(d) = data {
+        let p = d.join("rspdx/rspdx-fw.bin");
+        if p.exists() {
+            return p;
+        }
+    }
+    "/usr/share/rspdx/rspdx-fw.bin".into()
+}
+
+/// Download the runtime firmware into a freshly powered RSPdx, the way the
+/// official API does on first use: CMD_DOWNLOAD (0x44) in 4 KiB chunks with
+/// wValue = offset, reg 8 = 0x80, then 0x40 with wValue = 1 (run). The
+/// bridge then re-enumerates with bcdDevice 2.07 and its serial.
+fn load_firmware(info: &nusb::DeviceInfo) -> Result<()> {
+    let path = firmware_path();
+    let fw = std::fs::read(&path).map_err(|_| Error::NoFirmware(path.display().to_string()))?;
+    if fw.len() != FW_LEN || fw.get(..3) != Some(&[0x02, 0x00, 0x21]) {
+        return Err(Error::Firmware(format!(
+            "{} is not the RSPdx image ({} bytes)",
+            path.display(),
+            fw.len()
+        )));
+    }
+    log::info!("rspdx: loading firmware from {}", path.display());
+    let device = info.open().wait()?;
+    let iface = device.detach_and_claim_interface(0).wait()?;
+    let out = |request: u8, value: u16, index: u16, data: &[u8]| {
+        iface
+            .control_out(
+                ControlOut {
+                    control_type: ControlType::Vendor,
+                    recipient: Recipient::Device,
+                    request,
+                    value,
+                    index,
+                    data,
+                },
+                CTRL_TIMEOUT,
+            )
+            .wait()
+    };
+    for (i, chunk) in fw.chunks(4096).enumerate() {
+        out(
+            p::REQ_DOWNLOAD,
+            u16::try_from(i * 4096).unwrap_or(0),
+            0,
+            chunk,
+        )?;
+    }
+    let (v, i) = p::wreg_setup(0x0000_8008);
+    out(p::REQ_WREG, v, i, &[])?;
+    // Run the image. The bridge drops off the bus mid-request, so an error here is expected.
+    let _ = out(p::REQ_RESET, 1, 0, &[]);
+    Ok(())
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -131,6 +209,7 @@ pub fn list() -> Result<Vec<(String, u8, Option<String>)>> {
 impl RspDx {
     /// Open the first RSPdx (or the one whose serial matches).
     pub fn open(serial: Option<&str>) -> Result<Self> {
+        Self::ensure_firmware()?;
         let dev = Self::open_once(serial)?;
         if dev.probe().is_ok() {
             return Ok(dev);
@@ -155,12 +234,50 @@ impl RspDx {
         Err(Error::NotFound)
     }
 
+    /// Load the firmware into any freshly powered (bare) RSPdx and wait for
+    /// it to come back running it.
+    fn ensure_firmware() -> Result<()> {
+        let bare: Vec<nusb::DeviceInfo> = nusb::list_devices()
+            .wait()?
+            .filter(|d| {
+                d.vendor_id() == VENDOR_ID
+                    && d.product_id() == PRODUCT_ID
+                    && d.device_version() != FW_RUNNING_BCD
+            })
+            .collect();
+        if bare.is_empty() {
+            return Ok(());
+        }
+        for info in &bare {
+            load_firmware(info)?;
+        }
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(100));
+            let pending = nusb::list_devices().wait()?.any(|d| {
+                d.vendor_id() == VENDOR_ID
+                    && d.product_id() == PRODUCT_ID
+                    && d.device_version() != FW_RUNNING_BCD
+            });
+            let up = nusb::list_devices()
+                .wait()?
+                .any(|d| d.vendor_id() == VENDOR_ID && d.device_version() == FW_RUNNING_BCD);
+            if up && !pending {
+                std::thread::sleep(Duration::from_millis(300));
+                return Ok(());
+            }
+        }
+        Err(Error::Firmware(
+            "device did not come back after the firmware load".into(),
+        ))
+    }
+
     fn open_once(serial: Option<&str>) -> Result<Self> {
         let info = nusb::list_devices()
             .wait()?
             .find(|d| {
                 d.vendor_id() == VENDOR_ID
                     && d.product_id() == PRODUCT_ID
+                    && d.device_version() == FW_RUNNING_BCD
                     && serial.is_none_or(|s| d.serial_number() == Some(s))
             })
             .ok_or(Error::NotFound)?;

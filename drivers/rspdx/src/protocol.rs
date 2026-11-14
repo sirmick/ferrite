@@ -13,10 +13,14 @@ pub const F_REF: f64 = 24e6;
 
 // ---- USB vendor requests -------------------------------------------------
 
+/// Value 1 = run a downloaded image; value 0 = drop to boot ROM (1df7:2500,
+/// only a power cycle recovers). Only ever send 1, after a download.
+pub const REQ_RESET: u8 = 0x40;
 pub const REQ_WREG: u8 = 0x41;
 pub const REQ_RREG: u8 = 0x42;
 pub const REQ_START: u8 = 0x43;
 pub const REQ_STOP: u8 = 0x45;
+pub const REQ_DOWNLOAD: u8 = 0x44;
 pub const REQ_EEPROM: u8 = 0x46;
 pub const REQ_UNKNOWN_48: u8 = 0x48;
 pub const REQ_GPIO: u8 = 0x49;

@@ -136,6 +136,18 @@ with the broadcast stations at their true frequencies. The API's own HDR
 output is its DSP (NCO + decimation) on top of that; the open driver hands the
 raw real stream to the caller.
 
+## Firmware (every power-up)
+
+A freshly powered RSPdx enumerates as `1df7:3030` with **bcdDevice 2.00 and
+no serial**: the bridge is running its loader, not the RSPdx firmware. The API
+loads it on first use: `0x44` CMD_DOWNLOAD in 4 KiB chunks (wValue = byte
+offset; 6083 bytes total), WREG `0x00008008`, then `0x40` with wValue = 1
+(run). The bridge re-enumerates as bcdDevice 2.07 with its serial. The image is
+SDRplay's and is not redistributed: `tools/rspdx-fwcutter.sh` cuts it out of
+the user's own `sdrplay_apiService` (SHA-256-checked) into
+`~/.local/share/rspdx/rspdx-fw.bin`, and the driver loads it when it finds a
+bare unit.
+
 ## Pitfalls found the hard way
 
 * MSi2500 reg 3 park / shutdown words are `0x01130003` / `0x09130003`
@@ -143,7 +155,7 @@ raw real stream to the caller.
   (`0x00011303`) during live rate changes left the ADC clocking ~1.9x the
   programmed rate, for the official API too, until a power cycle. In iso mode
   the API then silently drops about half the packets.
-* Request `0x40` (CMD_RESET) drops the bridge into its boot ROM
+* Request `0x40` with wValue = 0 drops the bridge into its boot ROM
   (`1df7:2500`, bcdDevice 2.00, no serial); only a power cycle restores the
   RSPdx (`3030`).
 * A host that dies mid-stream (no STOP) wedges the bulk endpoint: control
