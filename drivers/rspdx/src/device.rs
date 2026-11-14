@@ -270,6 +270,20 @@ impl RspDx {
         Ok([v[0], v[1], v[2], v[3]])
     }
 
+    /// Diagnostics: send a raw vendor OUT request.
+    ///
+    /// Do NOT send 0x40 (the MSi2500's CMD_RESET, never used by the API): it
+    /// drops the bridge into its boot ROM (re-enumerates as 1df7:2500, no
+    /// serial) and the RSPdx personality only returns on a power cycle.
+    pub fn raw_vendor_out(&self, request: u8, value: u16, index: u16) -> Result<()> {
+        self.vendor_out(request, value, index)
+    }
+
+    /// Diagnostics: write a raw 32-bit MSi2500 register word.
+    pub fn raw_wreg(&self, word: u32) -> Result<()> {
+        self.wreg(word)
+    }
+
     /// The 16-byte ID string in EEPROM at 0x40 (the API reads it on select).
     pub fn eeprom_id(&self) -> Result<String> {
         let v = self.vendor_in(p::REQ_EEPROM, 0x40, 0, 16)?;

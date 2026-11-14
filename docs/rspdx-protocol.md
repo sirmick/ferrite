@@ -71,7 +71,7 @@ fs = (N + K / 2^21) x 48 MHz / (div_out x 12)
 * reg 4 = `0x04 | K[19:0] << 8`
 * div_out by rate: < 2.5 MS/s 16, < 3 14, < 4 12, < 5 10, < 5.5 8, < 8 6, else 4
 * band: < 6 MS/s 0, < 7 4, < 8.1 8, else c; bit 20 is set on the init write only
-* rate change: STOP, reg 3 = `0x00011303`, SET_INTERFACE, reg 7, reg 4, reg 3, START, then the gain block again
+* rate change: STOP, reg 3 = `0x01130003`, SET_INTERFACE, reg 7, reg 4, reg 3, START, then the gain block again
 
 ## Tuner (MSi001)
 
@@ -136,11 +136,26 @@ with the broadcast stations at their true frequencies. The API's own HDR
 output is its DSP (NCO + decimation) on top of that; the open driver hands the
 raw real stream to the caller.
 
+## Pitfalls found the hard way
+
+* MSi2500 reg 3 park / shutdown words are `0x01130003` / `0x09130003`
+  (value fields `0x011300` / `0x091300`). Writing them byte-shifted
+  (`0x00011303`) during live rate changes left the ADC clocking ~1.9x the
+  programmed rate, for the official API too, until a power cycle. In iso mode
+  the API then silently drops about half the packets.
+* Request `0x40` (CMD_RESET) drops the bridge into its boot ROM
+  (`1df7:2500`, bcdDevice 2.00, no serial); only a power cycle restores the
+  RSPdx (`3030`).
+* A host that dies mid-stream (no STOP) wedges the bulk endpoint: control
+  transfers still answer, bulk returns EPROTO/EOVERFLOW. A USB port reset
+  clears it; the driver does this automatically on start.
+* Stop order: STOP before cancelling queued bulk transfers.
+
 ## Shutdown
 
 STOP, port A = `0xfb`, reg C = `0x1c`, reg 0 = 0, RREG `0x10`, reg D =
 `0x0001ed`, reg E = cal(readback), reg 0 = `0x063000`, reg E = `0x00800e`,
-MSi2500 reg 3 = `0x00091303`, reg 5 = `0x00000405`, SET_INTERFACE 0.
+MSi2500 reg 3 = `0x09130003`, reg 5 = `0x00000405`, SET_INTERFACE 0.
 
 ## Not covered / open
 

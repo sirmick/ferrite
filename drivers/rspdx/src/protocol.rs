@@ -586,9 +586,12 @@ pub fn actual_sample_rate(cfg: &AdcConfig, ref_hz: f64) -> f64 {
     (div_n + k / f64::from(1u32 << 21)) * 2.0 * ref_hz / (div_out * 12.0)
 }
 
-/// MSi2500 reg 3 value that parks the ADC PLL (written before a rate change).
-pub const REG3_OFF: u32 = 0x0001_1303;
-pub const REG3_SHUTDOWN: u32 = 0x0009_1303;
+/// MSi2500 reg 3 words that park the ADC PLL before a rate change and shut
+/// it down on stop (the API's value fields 0x011300 / 0x091300). Getting the
+/// byte alignment of these wrong left the ADC clocking ~1.9x fast until a
+/// power cycle.
+pub const REG3_OFF: u32 = 0x0113_0003;
+pub const REG3_SHUTDOWN: u32 = 0x0913_0003;
 /// MSi2500 GPIO / band register (reg 8). Bit 10 routes the HDR path.
 pub const REG8_NORMAL: u32 = 0x00ea_8008;
 pub const REG8_HDR: u32 = 0x00ee_8008;
@@ -805,6 +808,15 @@ mod tests {
             assert!((actual_sample_rate(&c, F_REF) - fs).abs() < 1.0, "fs {fs}");
         }
         assert_eq!(adc_config(2e6, F_REF, true).reg3 >> 8, 0x01181f);
+    }
+
+    #[test]
+    fn park_and_shutdown_words_match_api_captures() {
+        // usbmon: REG r03 = 0x011300 (rate change), 0x091300 (uninit), r05 = 0x000004.
+        assert_eq!(REG3_OFF >> 8, 0x0001_1300);
+        assert_eq!(REG3_SHUTDOWN >> 8, 0x0009_1300);
+        assert_eq!(REG3_OFF & 0xff, 0x03);
+        assert_eq!(reg_word(0x05, 0x04), 0x0000_0405);
     }
 
     #[test]
