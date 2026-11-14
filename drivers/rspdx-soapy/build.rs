@@ -2,7 +2,7 @@
 //! entry point is a static `Registry` constructor, which a normal static
 //! link would discard).
 //!
-//! SoapySDR is found via `SOAPYSDR_PREFIX`, else ferrite's local
+//! SoapySDR is found via `SOAPYSDR_PREFIX` / `SOAPY_SDR_ROOT`, else ferrite's local
 //! `soapysdr/` prefix (`scripts/build-soapysdr.sh`), else /usr/local, /usr.
 
 use std::path::PathBuf;
@@ -25,6 +25,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed=soapy/RspdxDevice.cpp");
     println!("cargo:rerun-if-env-changed=SOAPYSDR_PREFIX");
+    println!("cargo:rerun-if-env-changed=SOAPY_SDR_ROOT");
     cc::Build::new()
         .cpp(true)
         .std("c++17")
