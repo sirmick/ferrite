@@ -311,7 +311,9 @@ pub struct LnaReadback {
 pub(crate) fn driver_has_inverted_gain(driver_key: &str) -> bool {
     // Match on the lowercase driver name. SoapySDRPlay3 advertises
     // `driver=sdrplay` regardless of which RSP model is attached.
-    matches!(driver_key.to_ascii_lowercase().as_str(), "sdrplay")
+    // `ferrite_sdr_tables::policy_family` folds in stand-ins (the open
+    // `rspdx` driver) that mirror SoapySDRPlay3's interface.
+    ferrite_sdr_tables::policy_family(driver_key) == "sdrplay"
 }
 
 /// Pure-math inversion against the driver's reported gain range —

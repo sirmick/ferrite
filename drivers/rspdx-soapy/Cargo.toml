@@ -1,0 +1,23 @@
+[package]
+name         = "rspdx-soapy"
+version      = "0.1.0"
+description  = "SoapySDR module (driver=rspdx) for the open RSPdx driver"
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+authors.workspace      = true
+build        = "build.rs"
+
+[lib]
+name = "rspdxSupport"
+crate-type = ["cdylib"]
+
+[dependencies]
+rspdx = { path = "../rspdx" }
+
+[build-dependencies]
+cc = "1.2"
+
+[lints]
+workspace = true

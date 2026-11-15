@@ -1,0 +1,53 @@
+pre fs 2000000
+pre freq 100000000
+pre lna 0
+pre gr 40
+init
+sleep 300
+fs 2000000
+sleep 500
+fs 2048000
+sleep 500
+fs 2400000
+sleep 500
+fs 2500000
+sleep 500
+fs 3000000
+sleep 500
+fs 3200000
+sleep 500
+fs 4000000
+sleep 500
+fs 5000000
+sleep 500
+fs 5500000
+sleep 500
+fs 6000000
+sleep 500
+fs 6048000
+sleep 500
+fs 6500000
+sleep 500
+fs 7000000
+sleep 500
+fs 7500000
+sleep 500
+fs 8000000
+sleep 500
+fs 8192000
+sleep 500
+fs 8500000
+sleep 500
+fs 9000000
+sleep 500
+fs 9500000
+sleep 500
+fs 10000000
+sleep 500
+fs 10660000
+sleep 500
+fs 10000000
+sleep 500
+fs 2000000
+sleep 500
+uninit
