@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import wbfmJson from '../../../../flowgraphs/wbfm.json';
+import { version as expectedVersion } from '../../../package.json';
 import {
   initSync,
   parseAndValidateDoc,
@@ -20,7 +21,6 @@ import {
 } from '../wasm/runtime/runtime.js';
 
 const WASM_PATH = resolve(__dirname, '../wasm/runtime/runtime_bg.wasm');
-const EXPECTED_VERSION = '0.10.0';
 
 describe('rust runtime wasm shim', () => {
   beforeAll(() => {
@@ -29,7 +29,7 @@ describe('rust runtime wasm shim', () => {
   });
 
   it('returns the crate version string', () => {
-    expect(version()).toBe(EXPECTED_VERSION);
+    expect(version()).toBe(expectedVersion);
   });
 
   it('parses and validates the shipped wbfm preset', () => {
