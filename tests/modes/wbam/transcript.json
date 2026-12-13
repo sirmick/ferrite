@@ -1,0 +1,77 @@
+[
+ {
+  "seq": 11145869,
+  "epoch": 658,
+  "at_ms": 1794270244983,
+  "data": {
+   "atMs": 1794270244939,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 1,
+   "noSpeechProb": 0.0,
+   "rawText": "S TO GREAT CARE AND GREAT DOCTORS AND ABSORILY HARD AND SO HOW DO WE DO A BETTER JOB I AM ADDRESSING AND MEETING PEOPLE'S NAMES AND HELPING THEM GET THROUGH THOSE DIFFICULT CHALLENGES AND SO FROM JUST A PERSPECTIVE OF",
+   "speakerTurn": false,
+   "t0": 0.0,
+   "t1": 17.42,
+   "text": "s to great care and great doctors and absorily hard and so how do we do a better job i am addressing and meeting people's names and helping them get through those difficult challenges and so from just a perspective of",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 8400.0,
+   "listen_hz": 810000.0,
+   "lo_hz": 801600.0,
+   "preset": "wbam"
+  }
+ },
+ {
+  "seq": 11146271,
+  "epoch": 658,
+  "at_ms": 1794270265144,
+  "data": {
+   "atMs": 1794270265118,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 2,
+   "noSpeechProb": 0.0,
+   "rawText": "HAVING A GREATER APPRECIATION HER LIFE EVERY SINGLE DAY BUT ALSO AS A LEADER AND HOW WE CAN BETTER SUPPORT OTHER PEOPLE I AM AT ONE OF THOSE EXPERIENCES ARE CERTAINLY DON'T WISH ON ANYBODY BUT IT'S GIVEN ME I I THINK AN A NEW OUTLOOK THAT I CAN TAKE INTO EVERY DAY THAT HELPS ME DO MY JOB BETTER BE BETTER WIFE THERE MA'AM A",
+   "speakerTurn": false,
+   "t0": 17.42,
+   "t1": 37.57,
+   "text": "having a greater appreciation her life every single day but also as a leader and how we can better support other people i am at 1 of those experiences are certainly don't wish on anybody but it's given me i i think an a new outlook that i can take into every day that helps me do my job better be better wife there ma'am a",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 8400.0,
+   "listen_hz": 810000.0,
+   "lo_hz": 801600.0,
+   "preset": "wbam"
+  }
+ },
+ {
+  "seq": 11146364,
+  "epoch": 658,
+  "at_ms": 1794270269927,
+  "data": {
+   "atMs": 1794270269875,
+   "confidence": 0.0,
+   "cont": false,
+   "gapMs": 0.0,
+   "id": 3,
+   "noSpeechProb": 0.0,
+   "rawText": "AND HOW FLEE A BETTER SUPPORT SYSTEM FOR OTHER PEOPLE GOING THROUGH IT",
+   "speakerTurn": false,
+   "t0": 37.57,
+   "t1": 42.34,
+   "text": "and how flee a better support system for other people going through it",
+   "vfoHz": null
+  },
+  "ctx": {
+   "chan_shift_hz": 8400.0,
+   "listen_hz": 810000.0,
+   "lo_hz": 801600.0,
+   "preset": "wbam"
+  }
+ }
+]

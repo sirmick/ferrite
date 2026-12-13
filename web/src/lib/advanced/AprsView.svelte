@@ -1,12 +1,10 @@
 <script lang="ts">
-  // Advanced view for APRS — station map + station table + a live
-  // packet console (status / messages / raw frames). Mounted when the
-  // operator toggles "APRS" and the active preset advertises a
-  // `ui:aprs` sink. Selection is keyed by callsign, coupling the
-  // table and the map both ways.
+  // Advanced view for APRS — the station map over a live packet console
+  // (status / messages / raw frames), in the main pane. The station list
+  // is its own right-pane view (AprsListView); selection (callsign) is
+  // shared through the store.
 
-  import { aprs, type AprsStation } from '$lib/aprs/store.svelte';
-  import DecodeTable from '$lib/viz/DecodeTable.svelte';
+  import { aprs } from '$lib/aprs/store.svelte';
   import StationMap from '$lib/viz/StationMap.svelte';
   import TextConsole from '$lib/viz/TextConsole.svelte';
   import Split from '$lib/layout/Split.svelte';
@@ -14,25 +12,9 @@
   // APRS frames come from the always-connected decoder mirror (kind
   // `aprs`) — no per-view WS attach.
 
-  let selected = $state<string | null>(null);
   function onReset(): void {
     aprs.reset();
-    selected = null;
   }
-
-  const fix = (v: number | null) => (v === null ? '—' : v.toFixed(3));
-  const columns = [
-    { key: 'id' as const, label: 'Station' },
-    { key: 'kind' as const, label: 'Type' },
-    { key: 'lat' as const, label: 'Lat', numeric: true, format: (s: AprsStation) => fix(s.lat) },
-    { key: 'lon' as const, label: 'Lon', numeric: true, format: (s: AprsStation) => fix(s.lon) },
-    {
-      key: 'text' as const,
-      label: 'Comment / text',
-      format: (s: AprsStation) => s.name ?? s.text ?? '',
-    },
-    { key: 'msgs' as const, label: 'n', numeric: true, format: (s: AprsStation) => `${s.msgs}` },
-  ];
 
   let positioned = $derived(aprs.mapStations.length);
 </script>
@@ -57,50 +39,28 @@
   </header>
 
   <div class="min-h-0 flex-1">
-    <Split direction="row" defaultFraction={0.5} storageKey="ferrite.split.advanced-aprs">
+    <Split direction="column" defaultFraction={0.7} storageKey="ferrite.split.advanced-aprs-main">
       {#snippet a()}
         <div class="h-full min-h-0">
           <StationMap
             stations={aprs.mapStations}
             trails={aprs.trails}
-            selectedId={selected}
-            onselect={(id) => (selected = id)}
+            selectedId={aprs.selected}
+            onselect={(id) => (aprs.selected = id)}
             storageKey="ferrite.map.aprs"
           />
         </div>
       {/snippet}
       {#snippet b()}
-        <div class="flex h-full min-h-0 flex-col border-l border-slate-800">
-          <Split
-            direction="column"
-            defaultFraction={0.55}
-            storageKey="ferrite.split.advanced-aprs-right"
+        <div class="flex h-full min-h-0 flex-col border-t border-slate-800">
+          <div
+            class="px-2 py-0.5 text-[10px] uppercase tracking-wide text-[color:var(--color-muted)]"
           >
-            {#snippet a()}
-              <div class="h-full min-h-0">
-                <DecodeTable
-                  {columns}
-                  rows={aprs.stations}
-                  selectedId={selected}
-                  onselect={(id) => (selected = id)}
-                  defaultSort={{ key: 'msgs', dir: 'desc' }}
-                  placeholder="listening for APRS… (144.39 NA / 144.80 EU)"
-                />
-              </div>
-            {/snippet}
-            {#snippet b()}
-              <div class="flex h-full min-h-0 flex-col border-t border-slate-800">
-                <div
-                  class="px-2 py-0.5 text-[10px] uppercase tracking-wide text-[color:var(--color-muted)]"
-                >
-                  Packet console
-                </div>
-                <div class="min-h-0 flex-1">
-                  <TextConsole lines={aprs.lines} placeholder="no packets yet…" />
-                </div>
-              </div>
-            {/snippet}
-          </Split>
+            Packet console
+          </div>
+          <div class="min-h-0 flex-1">
+            <TextConsole lines={aprs.lines} placeholder="no packets yet…" />
+          </div>
         </div>
       {/snippet}
     </Split>

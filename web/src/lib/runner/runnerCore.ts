@@ -46,6 +46,11 @@ export interface RunnerEnv {
 
 const DEFAULT_TICK_MS = 10;
 const DEFAULT_AUDIO_SINK_CAPACITY = 8192;
+/** Floor on the browser audio ring: the worklet's jitter buffer keeps
+ *  ~300 ms queued and trims past ~800 ms, so the ring must hold well
+ *  over that (2^16 ≈ 1.4 s at 48 kHz) — presets' 8192 (170 ms) was the
+ *  whole cushion and overflowed on every catch-up burst. */
+const MIN_AUDIO_RING = 65_536;
 /** Tap-ring capacity for the transcription SAB. Sized to bridge a full
  *  whisper inference stall: the transcribe Worker is single-threaded
  *  and `whisper_full` is a blocking call (seconds for a multi-second
@@ -593,7 +598,10 @@ function wireBlocks(
       subscribers.push(unsub);
     } else if (block.type === 'AudioSink') {
       const capacity = nextPow2(
-        Number(block.params?.buffer_samples ?? DEFAULT_AUDIO_SINK_CAPACITY),
+        Math.max(
+          MIN_AUDIO_RING,
+          Number(block.params?.buffer_samples ?? DEFAULT_AUDIO_SINK_CAPACITY),
+        ),
       );
       const writer = AudioRingWriter.create(capacity);
       audio.push({

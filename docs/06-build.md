@@ -5,6 +5,23 @@ The canonical build/run instructions live in
 don't fit there: the dual-compile mechanics, what each script does, and
 the gotchas worth knowing before reaching for `git blame`.
 
+## Prerequisites
+
+Use Rust 1.89 or later with Cargo, Node.js 22 with Corepack, pnpm 10.33.0 and an active Emscripten SDK. Check that `emcc --version` succeeds in the build shell. On Ubuntu 24.04, install the native dependencies and tools for the README demo.
+
+```bash
+sudo apt install -y build-essential pkg-config curl git git-lfs jq cmake clang lld \
+  wasi-libc librtlsdr-dev libhackrf-dev libairspy-dev libairspyhf-dev \
+  libbladerf-dev libiio-dev libad9361-dev
+git lfs install
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack
+corepack enable
+corepack prepare pnpm@10.33.0 --activate
+```
+
+Return to [Build and run](../README.md#build-and-run). The build script bootstraps the local SoapySDR prefix and builds the native workspace and browser bundle. Allow network access for the first build.
+
 ## Workspaces
 
 | workspace | members                                              | manifest                                       |
@@ -12,7 +29,7 @@ the gotchas worth knowing before reaching for `git blame`.
 | Cargo     | `server/`, `runtime/`, `blocks/`, `blocks-macros/`   | [`Cargo.toml`](../Cargo.toml)                  |
 | pnpm      | `web/`, `tools/*`                                    | [`pnpm-workspace.yaml`](../pnpm-workspace.yaml)|
 
-`tools/*` is declared but currently empty. `target/` and `web/build/` are
+The AI sidecar lives in `tools/ferrite-ai/`. `target/` and `web/build/` are
 gitignored.
 
 ## Dual-compile: `runtime/` and `blocks/`

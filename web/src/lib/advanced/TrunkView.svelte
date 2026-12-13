@@ -5,10 +5,13 @@
   //
   //   P25 BEE00·5E4 · site 1-2 · NAC 5E2
   //   ON AIR
-  //   ┃ TG 2801  ← 13200417   770.83125 S1   CLEAR   0:06
-  //   ┃ TG 1551  ← 13200017   770.55625 S2   ENC     0:02
+  //   ┃ EMS DISP ← 13200417   770.83125 S1   CLEAR   0:06
+  //   ┃ 7 SJPD 1 ← 13200017   770.55625 S2   ENC     0:02
   //   RECENT
-  //   ┃ 12:04:31 TG 2801  6.5 s  voice 4.2 s  ▶
+  //   ┃ 12:04:31 EMS DISP  6.5 s  voice 4.2 s  ▶
+  //
+  // Talkgroup names (hover: number, agency, description) come from the
+  // operator's RadioReference export, stamped on by the daemon.
   //
   // The left rule is the talkgroup's colour (first-seen order, shared
   // with every view in the tab). Clear calls that were recorded play
@@ -17,7 +20,7 @@
   import { decoders } from '$lib/decoders/store.svelte';
   import { resetJournal } from '$lib/decoders/journal';
   import { groupColour } from '$lib/transcript/palette';
-  import { foldTrunk, mhz, type Call } from '$lib/trunk/calls';
+  import { foldTrunk, mhz, prioChip, type Call } from '$lib/trunk/calls';
 
   let picture = $derived(foldTrunk(decoders.kind('trunk').recent));
   let sys = $derived(picture.system);
@@ -32,6 +35,11 @@
   const clock = (s: number) =>
     `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const hms = (ms: number) => new Date(ms).toLocaleTimeString([], { hour12: false });
+
+  const tgTitle = (c: Call) =>
+    [`${c.kind === 'private' ? 'unit' : 'TG'} ${c.tg}`, c.about].filter(Boolean).join(' — ');
+
+  const prio = (c: Call) => prioChip(c.tier, c.lockout);
 
   function badge(c: Call): { text: string; cls: string } {
     if (c.enc === true) return { text: 'ENC', cls: 'text-rose-400' };
@@ -63,8 +71,8 @@
       <span class="rounded-sm bg-sky-900/50 px-1 font-mono text-sky-300">Trunk</span>
       {#if sys}
         <span class="ml-2 font-mono text-[color:var(--color-muted)]" title={sys.text}>
-          P25 {sys.wacn ?? '?'}·{sys.sysid ?? '?'} · site {sys.rfss ?? '?'}-{sys.site ?? '?'} · NAC {sys.nac ??
-            '?'}
+          P25 {sys.wacn ?? '?'}·{sys.sysid ?? '?'} · site {sys.rfss ?? '?'}-{sys.site ??
+            '?'}{sys.site_name ? ` ${sys.site_name}` : ''} · NAC {sys.nac ?? '?'}
         </span>
       {:else}
         <span class="ml-2 text-[color:var(--color-muted)]">waiting for the control channel…</span>
@@ -85,13 +93,20 @@
     </div>
     {#each picture.onAir as c (c.key)}
       {@const b = badge(c)}
+      {@const pr = prio(c)}
       <div
         class="flex gap-2 border-l-[3px] px-2 py-px text-slate-200"
         style:border-color={groupColour(String(c.tg))}
       >
-        <span class="w-16 shrink-0" style:color={groupColour(String(c.tg))}>
-          {c.kind === 'private' ? 'unit' : 'TG'}
-          {c.tg}
+        <span class="w-8 shrink-0 text-center"
+          >{#if pr}<span class="rounded-sm px-1 text-[9px] {pr.cls}">{pr.text}</span>{/if}</span
+        >
+        <span
+          class="w-32 shrink-0 truncate"
+          style:color={groupColour(String(c.tg))}
+          title={tgTitle(c)}
+        >
+          {c.kind === 'private' ? `unit ${c.tg}` : (c.name ?? `TG ${c.tg}`)}
         </span>
         <span class="min-w-0 flex-1 truncate text-slate-400" title="source unit">
           ← {c.src ?? '?'}
@@ -111,6 +126,7 @@
     </div>
     {#each picture.recent as c (`${c.key}/${c.endedMs}`)}
       {@const b = badge(c)}
+      {@const pr = prio(c)}
       <div
         class="flex gap-2 border-l-[3px] px-2 py-px"
         class:text-slate-300={c.voice === 'clear'}
@@ -118,7 +134,14 @@
         style:border-color={groupColour(String(c.tg))}
       >
         <span class="shrink-0 text-slate-600">{hms(c.endedMs ?? c.startedMs)}</span>
-        <span class="w-16 shrink-0" style:color={groupColour(String(c.tg))}>TG {c.tg}</span>
+        <span class="w-8 shrink-0 text-center"
+          >{#if pr}<span class="rounded-sm px-1 text-[9px] {pr.cls}">{pr.text}</span>{/if}</span
+        >
+        <span
+          class="w-32 shrink-0 truncate"
+          style:color={groupColour(String(c.tg))}
+          title={tgTitle(c)}>{c.name ?? `TG ${c.tg}`}</span
+        >
         <span class="min-w-0 flex-1 truncate">{c.durationS?.toFixed(1) ?? '?'} s</span>
         <span class="w-10 shrink-0 text-right {b.cls}">{b.text}</span>
         {#if c.file}

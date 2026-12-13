@@ -37,6 +37,7 @@ mod app_state;
 mod band_plan;
 mod block_schema;
 mod bridge_sink;
+mod call_transcribe;
 mod capture;
 mod decode_api;
 mod decoder_store;
@@ -45,11 +46,14 @@ mod device_cache;
 mod emitters;
 mod error;
 mod event_plane;
+mod foreign_api;
 mod frame_bus;
+mod images;
 mod inspect_api;
 mod listen_api;
 mod log_stream;
 mod preset_pipeline;
+mod radio_memory;
 mod routes;
 mod sigwiki;
 mod soapy_log;
@@ -57,6 +61,8 @@ mod source_policy;
 mod station;
 mod store_persist;
 mod sweep_api;
+mod transcript_log;
+mod trs;
 mod trunk_api;
 mod view_bridge;
 
@@ -240,6 +246,11 @@ struct Args {
     /// hang the CLI.
     #[arg(long = "probe-timeout-secs", default_value_t = 10)]
     probe_timeout_secs: u64,
+
+    /// Internal: run one offline `decode` job file and exit (the daemon
+    /// spawns this for decoders with process-global state).
+    #[arg(long = "offline-decode", value_name = "JOB", hide = true)]
+    offline_decode: Option<PathBuf>,
 }
 
 fn load_flowgraph(path: &std::path::Path) -> Result<FlowgraphDoc> {
@@ -313,6 +324,10 @@ async fn main() -> Result<()> {
     soapy_log::install();
 
     let args = Args::parse();
+
+    if let Some(job) = args.offline_decode.as_deref() {
+        return decode_api::offline_decode_main(job);
+    }
 
     let probe_timeout = Duration::from_secs(args.probe_timeout_secs);
 
@@ -424,7 +439,9 @@ async fn main() -> Result<()> {
     // plane's boot-time retained republish and the first `/api/state`
     // snapshot both include it. Live kinds (graph/status/…) are rebuilt
     // just below, never restored.
+    trs::init(&trs::default_dir(args.state_dir.as_deref()));
     if let Some(dir) = &args.state_dir {
+        radio_memory::init(dir);
         sigwiki::set_cache_dir(dir.join("sigwiki"));
         store_persist::restore_from(&state.decoder_store(), dir);
         state.captures().reseed_from_store();
@@ -559,6 +576,10 @@ async fn main() -> Result<()> {
                 .delete(trunk_api::delete_trunk),
         )
         .route("/api/trunk/audio/:file", get(trunk_api::get_call_audio))
+        .route("/api/trunk/systems", get(trunk_api::get_systems))
+        .route("/api/transcripts", get(routes::get_transcripts))
+        .route("/api/transcribe/foreign", post(foreign_api::post_foreign))
+        .route("/api/images/:mode/:file", get(images::get_image))
         .route("/api/decode", post(decode_api::post_decode))
         .route("/api/emitters", get(emitters::get_emitters))
         .route(
@@ -625,6 +646,18 @@ async fn main() -> Result<()> {
     // ferrited with `--bind 127.0.0.1:0` and need to discover the
     // ephemeral port without parsing tracing output.
     println!("ferrited listening addr={local}");
+    radio_memory::spawn_restore(state_for_save.clone());
+    // Trunk calls → Parakeet transcripts (`trunk_text`).
+    call_transcribe::spawn(state_for_save.decoder_store());
+    // Every transcript (live voice + trunk calls) → <captures>/transcripts.
+    transcript_log::spawn(
+        &state_for_save.decoder_store(),
+        transcript_log::dir(
+            state_for_save
+                .captures_dir()
+                .unwrap_or_else(|| std::path::Path::new("/tmp/ferrite-captures")),
+        ),
+    );
     // On SIGINT/SIGTERM: flush the store, stop the pipeline (bounded —
     // a dead remote radio must not hang the exit), then leave. Axum's
     // graceful drain would wait forever on long-lived WebSockets.

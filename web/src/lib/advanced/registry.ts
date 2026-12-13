@@ -29,6 +29,29 @@ import JournalView from './JournalView.svelte';
 import TranscriptView from './TranscriptView.svelte';
 import CallLogView from './CallLogView.svelte';
 import TrunkView from './TrunkView.svelte';
+import TrunkTextView from './TrunkTextView.svelte';
+import ImageView from './ImageView.svelte';
+import AdsbListView from './AdsbListView.svelte';
+import Ft8ListView from './Ft8ListView.svelte';
+import { ft8 } from '$lib/ft8/store.svelte';
+import AprsListView from './AprsListView.svelte';
+import SensorsView from './SensorsView.svelte';
+import { adsb } from '$lib/adsb/store.svelte';
+import { aprs } from '$lib/aprs/store.svelte';
+import { decoders } from '$lib/decoders/store.svelte';
+import { foldSensors } from '$lib/rtl433/sensors';
+import IconWaveSine from '@tabler/icons-svelte-runes/icons/wave-sine';
+import IconWorld from '@tabler/icons-svelte-runes/icons/world';
+import IconPlane from '@tabler/icons-svelte-runes/icons/plane';
+import IconMapPin from '@tabler/icons-svelte-runes/icons/map-pin';
+import IconPhoto from '@tabler/icons-svelte-runes/icons/photo';
+import IconFileText from '@tabler/icons-svelte-runes/icons/file-text';
+import IconMessage from '@tabler/icons-svelte-runes/icons/message-2';
+import IconPhone from '@tabler/icons-svelte-runes/icons/phone';
+import IconBroadcast from '@tabler/icons-svelte-runes/icons/broadcast';
+import IconListDetails from '@tabler/icons-svelte-runes/icons/list-details';
+import IconUsers from '@tabler/icons-svelte-runes/icons/users';
+import IconTemperature from '@tabler/icons-svelte-runes/icons/temperature';
 import {
   VIEW_SPECS,
   defaultRightOf,
@@ -64,6 +87,18 @@ function componentFor(id: string): Component<any> {
       return CallLogView;
     case 'trunk':
       return TrunkView;
+    case 'trunk:text':
+      return TrunkTextView;
+    case 'image':
+      return ImageView;
+    case 'adsb:list':
+      return AdsbListView;
+    case 'ft8:list':
+      return Ft8ListView;
+    case 'aprs:list':
+      return AprsListView;
+    case 'sensors:rtl_433':
+      return SensorsView;
     case 'transcript':
       return TranscriptView;
     default:
@@ -95,4 +130,64 @@ export function defaultRightView(ctx: AdvancedCtx): AdvancedView | null {
  *  predate panes). */
 export function activeAdvancedView(ctx: AdvancedCtx): AdvancedView | null {
   return paneViews(ctx, 'left')[0] ?? null;
+}
+
+/** Toolbar icon for a view (the pane bars) — a waveform for the
+ *  FFT/waterfall, otherwise by what the view shows. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function iconFor(id: string): Component<any> {
+  if (id.startsWith('journal:')) return IconFileText;
+  switch (id) {
+    case 'ft8':
+      return IconWorld;
+    case 'adsb':
+      return IconPlane;
+    case 'aprs':
+      return IconMapPin;
+    case 'image':
+      return IconPhoto;
+    case 'fldigi':
+      return IconFileText;
+    case 'transcript':
+    case 'trunk:text':
+      return IconMessage;
+    case 'calls:dsd':
+      return IconPhone;
+    case 'trunk':
+      return IconBroadcast;
+    case 'adsb:list':
+    case 'ft8:list':
+      return IconListDetails;
+    case 'aprs:list':
+      return IconUsers;
+    case 'sensors:rtl_433':
+      return IconTemperature;
+    default:
+      return IconWaveSine;
+  }
+}
+
+/** A live count for a view's bar button — something to look at there
+ *  (aircraft heard, stations, sensors); null for views without one. */
+export function badgeFor(id: string): number | null {
+  switch (id) {
+    case 'adsb':
+    case 'adsb:list':
+      return adsb.aircraft.length;
+    case 'ft8':
+      return ft8.stations.length;
+    case 'ft8:list':
+      return ft8.decodes.length;
+    case 'aprs':
+    case 'aprs:list':
+      return aprs.stations.length;
+    case 'sensors:rtl_433':
+      return foldSensors(decoders.kind('rtl_433').recent).length;
+    case 'image':
+      return Object.keys(decoders.kind('image').current).length;
+    case 'trunk:text':
+      return decoders.kind('trunk_text').recent.length;
+    default:
+      return null;
+  }
 }

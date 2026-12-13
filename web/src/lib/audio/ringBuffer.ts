@@ -224,4 +224,13 @@ export class AudioRingReader {
     Atomics.store(this.header, TAIL_INDEX, (tail + toRead) >>> 0);
     return toRead;
   }
+
+  /** Discard up to `n` samples (oldest first); returns how many. */
+  skip(n: number): number {
+    const head = Atomics.load(this.header, HEAD_INDEX);
+    const tail = Atomics.load(this.header, TAIL_INDEX);
+    const k = Math.min((head - tail) >>> 0, Math.max(0, Math.floor(n)));
+    Atomics.store(this.header, TAIL_INDEX, (tail + k) >>> 0);
+    return k;
+  }
 }

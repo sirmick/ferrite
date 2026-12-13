@@ -1244,6 +1244,7 @@ impl Block for DmrDecode {
             "bursts_cum": st.bursts,
             "lc_ok_cum": st.lc_ok,
             "lc_bad_cum": st.lc_bad,
+            "emb_ok_cum": st.emb_ok,
             "voice_frames_cum": st.voice_frames,
             "voice_errs_cum": st.voice_errs,
         }))

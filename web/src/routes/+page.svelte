@@ -1,6 +1,13 @@
 <script lang="ts">
   import Workspace from '$lib/layout/Workspace.svelte';
   import LogPanel from '$lib/layout/LogPanel.svelte';
+  import IconRuler from '@tabler/icons-svelte-runes/icons/ruler-measure';
+  import IconRadio from '@tabler/icons-svelte-runes/icons/radio';
+  import IconAdjustments from '@tabler/icons-svelte-runes/icons/adjustments-horizontal';
+  import IconTerminal from '@tabler/icons-svelte-runes/icons/terminal-2';
+  import IconSchema from '@tabler/icons-svelte-runes/icons/schema';
+  import IconSparkles from '@tabler/icons-svelte-runes/icons/sparkles';
+  import { colour, healthNow, healthRows, verb, worstOf } from '$lib/layout/health.svelte';
   import FlowPanel from '$lib/layout/FlowPanel.svelte';
   import AiPanel from '$lib/layout/AiPanel.svelte';
   import Split from '$lib/layout/Split.svelte';
@@ -31,17 +38,36 @@
   // Each radio tool shows its own subset of sidebar tabs; a tab the
   // active tool doesn't have falls back to its first (Bands).
   let tabs = $derived(tools.def().sidebarTabs);
+  let worst = $derived(worstOf(healthRows(healthNow())));
   let leftTab = $derived<LeftTab>(
     viewState.leftTab && tabs.includes(viewState.leftTab) ? viewState.leftTab : tabs[0],
   );
   let spectrum = $derived(tools.active === 'spectrum');
   const TAB_LABEL: Record<LeftTab, string> = {
     bands: 'Bands',
-    catalog: 'Catalog',
-    settings: 'Settings',
+    catalog: 'RX',
+    settings: 'Config',
     logs: 'Logs',
     flow: 'Flow',
     ai: 'AI',
+  };
+  // Same icon-and-label segmented style as the toolbar's MODE / MAIN /
+  // SIDE bars.
+  const TAB_ICON = {
+    bands: IconRuler,
+    catalog: IconRadio,
+    settings: IconAdjustments,
+    logs: IconTerminal,
+    flow: IconSchema,
+    ai: IconSparkles,
+  } satisfies Record<LeftTab, typeof IconRadio>;
+  const TAB_TITLE: Record<LeftTab, string> = {
+    bands: 'Band plan — tune by band',
+    catalog: 'Receivers — the preset catalog',
+    settings: 'Config — station, display, audio',
+    logs: 'Logs and connection status',
+    flow: 'Flow — stream stats and the running blocks',
+    ai: 'AI assistant',
   };
 
   // Opening the Logs tab acks the error badge. While the tab is open,
@@ -149,11 +175,11 @@
                  ferrite core, copper-amber for the wire wraps; the rod
                  fill is a vertical gradient so it reads as cylindrical
                  rather than a flat pill. -->
-            <span class="flex shrink-0 items-center px-2" title="Ferrite — pre-alpha">
+            <span class="flex shrink-0 items-center px-1" title="Ferrite — pre-alpha">
               <svg
                 viewBox="0 0 36 18"
-                width="40"
-                height="20"
+                width="28"
+                height="14"
                 fill="none"
                 stroke-linecap="round"
                 aria-hidden="true"
@@ -185,13 +211,26 @@
               </svg>
             </span>
             {#each tabs as t (t)}
+              {@const TabIcon = TAB_ICON[t]}
               <button
                 type="button"
-                class="relative flex-1 px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[color:var(--color-muted)] hover:bg-slate-900 hover:text-[color:var(--color-fg)]"
+                class="relative flex flex-1 items-center justify-center gap-1 border-l border-slate-800 px-1 py-1 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                 class:tab-active={leftTab === t}
+                title={TAB_TITLE[t]}
+                aria-pressed={leftTab === t}
                 onclick={() => (viewState.leftTab = t)}
               >
-                {TAB_LABEL[t]}
+                <TabIcon size={14} stroke={1.75} />
+                <span>{TAB_LABEL[t]}</span>
+                {#if t === 'logs' && leftTab !== 'logs' && logs.unreadErrors === 0 && (worst === 'stale' || worst === 'down')}
+                  <!-- Connection trouble, at a glance (details: LOGS → Connection). -->
+                  <span
+                    class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full"
+                    style:background-color={colour(worst)}
+                    title="connection {verb(worst)} — see LOGS"
+                    aria-label="connection {verb(worst)}"
+                  ></span>
+                {/if}
                 {#if t === 'logs' && logs.unreadErrors > 0 && leftTab !== 'logs'}
                   <span
                     class="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500"
@@ -247,8 +286,8 @@
 
 <style>
   .tab-active {
-    color: var(--color-fg);
-    background: rgba(125, 211, 252, 0.08);
-    border-bottom: 1px solid #7dd3fc;
+    color: #f1f5f9;
+    background: rgba(125, 211, 252, 0.15);
+    box-shadow: inset 0 -2px 0 rgb(56 189 248);
   }
 </style>

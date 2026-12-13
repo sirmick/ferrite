@@ -21,6 +21,33 @@ const ctx = (sinks: string[], hasAudioSink: boolean): AdvancedCtx => ({
 const ids = (c: AdvancedCtx, pane: 'left' | 'right') => paneViews(c, pane).map((v) => v.id);
 
 describe('pane registry', () => {
+  it('map views keep the map in the main pane; the contact list is the default side view', () => {
+    const adsbP = ctx(['fft', 'adsb'], false);
+    expect(ids(adsbP, 'left')).toEqual(['adsb']);
+    expect(ids(adsbP, 'right')).toEqual(['adsb:list']);
+    expect(defaultRightView(adsbP)?.id).toBe('adsb:list');
+
+    const aprsP = ctx(['fft', 'aprs'], true);
+    expect(ids(aprsP, 'left')).toEqual(['aprs']);
+    expect(defaultRightView(aprsP)?.id).toBe('aprs:list');
+
+    // NOAA Weather Radio: voice in the main pane, the EAS log beside it.
+    const nwr = ctx(['fft', 'eas'], true);
+    expect(ids(nwr, 'left')).toEqual(['transcript']);
+    expect(ids(nwr, 'right')).toEqual(['journal:eas']);
+    expect(defaultRightView(nwr)?.id).toBe('journal:eas');
+
+    const ft8P = ctx(['fft', 'ft8'], true);
+    expect(ids(ft8P, 'left')).toEqual(['ft8']);
+    expect(defaultRightView(ft8P)?.id).toBe('ft8:list');
+
+    const rtl = ctx(['fft', 'rtl_433'], true);
+    expect(ids(rtl, 'left')).toEqual(['journal:rtl_433']);
+    expect(defaultRightView(rtl)?.id).toBe('sensors:rtl_433');
+    // A list never resolves in the main pane.
+    expect(resolvePaneView(adsbP, 'left', 'adsb:list')).toBeNull();
+  });
+
   it('DMR: transcript on the left, call log on the right (default)', () => {
     const dmr = ctx(['fft', 'dsd'], true);
     expect(ids(dmr, 'left')).toEqual(['transcript']);

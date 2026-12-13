@@ -31,6 +31,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as acpTypes from "@agentclientprotocol/sdk";
 
+import { CodexHost } from "./codex.js";
 import { AcpHost } from "./acp.js";
 import { connectBus, latestFromBus, publishReset, SessionPublisher } from "./bus.js";
 import { driverNotes, readSetup, readStation, systemPrompt, turnContext, writeSetup } from "./context.js";
@@ -125,7 +126,7 @@ const MODEL_BY_MODE: Record<Mode, string> = {
 /** Ids a caller may pick. An unknown override is ignored (the mode
  *  default applies) rather than forwarded — a typo'd id would otherwise
  *  fail every turn. */
-const MODEL_OPTIONS: string[] = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+const MODEL_OPTIONS: string[] = ["codex", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 function modelFor(mode: Mode, override?: string): string {
   if (override && MODEL_OPTIONS.includes(override)) return override;
   return process.env[`FERRITE_AI_MODEL_${mode.toUpperCase()}`] ?? process.env.FERRITE_AI_MODEL ?? MODEL_BY_MODE[mode];
@@ -158,6 +159,7 @@ void connectBus(FERRITED);
 // ── sessions ───────────────────────────────────────────────────────────
 
 const host = new AcpHost();
+const codex = new CodexHost();
 
 interface Session {
   id: string;
@@ -253,6 +255,20 @@ async function sessionFor(want: string | undefined, mode: Mode, modelOverride?: 
   const model = modelFor(mode, modelOverride);
   let s = want ? sessions.get(want) : undefined;
   if (s && s.mode !== mode) s = undefined;
+  if (s?.turn) throw new BusyError(`the ${mode} conversation is busy with a turn`);
+  if (model === "codex") {
+    if (s?.model === model) {
+      latest.set(mode, s.id);
+      return s;
+    }
+    const spec = await sessionSpec(mode, model);
+    const id = codex.create(spec, u => listenerFor(id)(u));
+    return track(id, mode, model);
+  }
+  if (want?.startsWith("codex-")) {
+    want = undefined;
+    s = undefined;
+  }
   if (!s && want && !sessions.has(want)) {
     try {
       const spec = await sessionSpec(mode, model);
@@ -312,8 +328,21 @@ interface PromptRequest {
  *  when the turn ends. */
 async function startTurn(m: PromptRequest): Promise<{ session: Session; done: Promise<TurnResult> }> {
   await ready;
-  const text = (m.text ?? "").trim();
   const mode = asMode(m.mode);
+  // Reserve before the first station read or session creation yields.
+  if (starting.has(mode)) throw new BusyError(`the ${mode} conversation is starting a turn`);
+  starting.add(mode);
+  try {
+    return await openTurn(m, mode);
+  } finally {
+    starting.delete(mode);
+  }
+}
+
+const starting = new Set<Mode>();
+
+async function openTurn(m: PromptRequest, mode: Mode) {
+  const text = (m.text ?? "").trim();
   const want = m.new_session ? undefined : (m.session_id ?? latest.get(mode));
   const s = await sessionFor(want, mode, m.model);
   if (s.turn) throw new BusyError(`the ${mode} conversation is busy with a turn`);
@@ -329,7 +358,9 @@ async function startTurn(m: PromptRequest): Promise<{ session: Session; done: Pr
   const done = (async (): Promise<TurnResult> => {
     const base = { session_id: s.id, mode, model: s.model };
     try {
-      const stop = await host.prompt(s.id, blocks);
+      const stop = s.model === "codex"
+        ? await codex.prompt(s.id, blocks.map(b => b.type === "text" ? b.text : "").join("\n\n"))
+        : await host.prompt(s.id, blocks);
       const status = stop === "cancelled" ? "stopped" : "done";
       s.pub.finish(status);
       logLine(`──── ${status} (${stop})`);
@@ -353,7 +384,7 @@ async function cancel(id: string | undefined): Promise<string[]> {
   const hit: string[] = [];
   for (const sid of ids) {
     if (!sessions.get(sid)?.turn) continue;
-    await host.cancel(sid).catch((e) => console.warn(`[ferrite-ai] cancel ${sid}: ${String(e)}`));
+    await (sessions.get(sid)?.model === "codex" ? codex : host).cancel(sid).catch((e) => console.warn(`[ferrite-ai] cancel ${sid}: ${String(e)}`));
     hit.push(sid);
   }
   return hit;
@@ -405,7 +436,7 @@ async function handleHttp(req: HttpRequest, res: ServerResponse): Promise<void> 
         return reply(res, 200, hello());
       case "POST /prompt": {
         const m = (await readJson(req)) as PromptRequest;
-        if (!(m.text ?? "").trim()) return reply(res, 400, { error: "text is required" });
+        if (typeof m.text !== "string" || !m.text.trim()) return reply(res, 400, { error: "text is required" });
         const { session, done } = await startTurn(m);
         if (m.wait) return reply(res, 200, await done);
         return reply(res, 202, { session_id: session.id, mode: session.mode, model: session.model, status: "started" });
@@ -461,6 +492,7 @@ httpServer.listen(PORT, "127.0.0.1", () => {
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    codex.stop();
     host.stop();
     process.exit(0);
   });

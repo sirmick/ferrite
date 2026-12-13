@@ -116,6 +116,7 @@ fn audio_sample_modulated_through_full_chain_decodes() {
         rate_hz_hint: 0.0,
         center_freq_hz: 0.0,
         loop_playback: false,
+        realtime: false,
     })
     .unwrap();
     let iq = drain_source(&mut src);
@@ -181,6 +182,7 @@ fn iq_sample_upmixed_produces_signal() {
         rate_hz_hint: 0.0,
         center_freq_hz: 145_070_000.0,
         loop_playback: false,
+        realtime: false,
     })
     .unwrap();
     let iq = drain_source(&mut src);
@@ -242,6 +244,7 @@ fn replay_level_by_stage() {
             rate_hz_hint: 8_000.0,
             center_freq_hz: 0.0,
             loop_playback: false,
+            realtime: false,
         })
         .unwrap();
         let iq = drain_source(&mut src);

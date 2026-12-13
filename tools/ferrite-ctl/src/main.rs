@@ -45,8 +45,9 @@ struct Cli {
     #[arg(long, env = "FERRITE_CTL_CONNECT", default_value = DEFAULT_CONNECT, global = true)]
     connect: String,
 
-    /// Emit compact one-line JSON instead of the pretty-printed
-    /// default. Output is JSON either way.
+    /// Emit compact one-line JSON. Most verbs print pretty JSON by
+    /// default; `listen` and `decode` print their verdict + records as
+    /// text unless `--json` is given.
     #[arg(long, global = true)]
     json: bool,
 
@@ -152,6 +153,50 @@ enum Cmd {
     /// One-shot world snapshot: pipeline status (+ `ready`), source
     /// config, active flowgraph, UI sinks.
     Status,
+    /// Structured decoder output from the server's store — the MCP
+    /// `decodes` tool: one kind (`aprs`, `ft8`, `pager`, `transcribe`,
+    /// `jobs`, …) as `{recent, current}`, or the whole store.
+    Decodes {
+        #[arg(long)]
+        kind: Option<String>,
+        /// Newest N `recent` records (0 = all, the CLI default).
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        /// Only records at or after this Unix time, ms.
+        #[arg(long)]
+        since_ms: Option<u64>,
+        /// Only records whose JSON contains this text (case-insensitive).
+        #[arg(long)]
+        query: Option<String>,
+    },
+    /// What a foreign-language station is saying: records the current
+    /// audio and returns its language + native transcript (multilingual
+    /// Whisper) — the MCP `listen_foreign` tool.
+    ListenForeign {
+        /// Seconds to record (default 45, max 120).
+        #[arg(long)]
+        secs: Option<f64>,
+        #[arg(long)]
+        force: bool,
+    },
+    /// The on-disk transcript log (trunk calls / live voice): every
+    /// transcript, beyond the store's last 512 — the MCP `transcripts` tool.
+    Transcripts {
+        /// `trunk_text` (default) or `transcribe`.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Window start, Unix ms (default 24 h before the end).
+        #[arg(long)]
+        since_ms: Option<u64>,
+        #[arg(long)]
+        until_ms: Option<u64>,
+        /// Case-insensitive text match.
+        #[arg(long)]
+        query: Option<String>,
+        /// Newest N (default 200; 0 = all).
+        #[arg(long)]
+        limit: Option<usize>,
+    },
     /// Capability schema of the currently-bound source (antennas, gain
     /// ladder, rate/bw/freq ranges, driver settings).
     Caps,
@@ -336,8 +381,17 @@ enum Cmd {
     /// Run a decoder preset over a snapshot or capture (not the live
     /// radio): `decode dsd-fme --snapshot snap-zfjj-17`.
     Decode {
-        /// Preset slug.
-        preset: String,
+        /// Preset slug (or `--preset`, the MCP tool's field name).
+        #[arg(required_unless_present = "preset_flag")]
+        preset: Option<String>,
+        #[arg(long = "preset", conflicts_with = "preset")]
+        preset_flag: Option<String>,
+        /// Replace private message bodies (pager) in the reply.
+        #[arg(long)]
+        redact: bool,
+        /// Also transcribe the audio (voice channels).
+        #[arg(long)]
+        transcribe: bool,
         #[arg(long)]
         snapshot: Option<String>,
         /// A `.cf32` capture (with its sidecar `.json`).
@@ -378,14 +432,24 @@ enum Cmd {
         secs: Option<f64>,
         #[arg(long)]
         force: bool,
+        /// Replace private message bodies (pager) in the reply.
+        #[arg(long)]
+        redact: bool,
+        /// Record the channel IQ for the listen window to this `.cf32`.
+        #[arg(long)]
+        capture: Option<String>,
+        /// Stop early after this many decodes (`--secs` is the ceiling).
+        #[arg(long)]
+        until: Option<u64>,
     },
     /// Trunk following — a radio-owning mode like the spectrum analyzer
     /// (the `trunk-p25` preset, as the catalog loads it): `trunk start`
-    /// (optionally `<cc> --center X` to override the preset's system),
-    /// `trunk` (status: system, channel plan, calls in progress, recent
-    /// calls), `trunk stop`.
+    /// (optionally `<cc> --center X`, or `--site "loma prieta"` from the
+    /// directory, to override the preset's system), `trunk` (status:
+    /// system, channel plan, calls in progress, recent calls), `trunk
+    /// systems` (the RadioReference directory), `trunk stop`.
     Trunk {
-        /// `start`, `status` (default) or `stop`.
+        /// `start`, `status` (default), `systems` or `stop`.
         #[arg(default_value = "status")]
         action: String,
         /// `start`: override the control channel (`774.20625M`).
@@ -407,6 +471,12 @@ enum Cmd {
         carriers: Option<usize>,
         #[arg(long)]
         force: bool,
+        /// `start`: a directory site by name (substring).
+        #[arg(long)]
+        site: Option<String>,
+        /// `start`: the directory system (RadioReference sid) for `--site`.
+        #[arg(long)]
+        system: Option<String>,
     },
     /// The station profile: grid, callsign and the per-band front-end
     /// table `listen` / `sweep` apply. No flags prints it.
@@ -652,8 +722,10 @@ enum SigwikiCmd {
 #[derive(Subcommand, Debug)]
 enum CaptureCmd {
     /// Capture IQ. Default = non-disruptive live narrowband (tees the
-    /// post-channelizer cf32 stream). `--wideband` = full-rate
-    /// `Source → FileIqSink` (clobbers the live preset; needs a freq).
+    /// post-channelizer cf32 stream). `--wideband` = the raw full-span
+    /// stream off the radio, also a live tee (no preset swap; only a
+    /// software source falls back to the `capture_fm` swap, with `--force`
+    /// and a freq). The job reports the live decodes of its window.
     Iq {
         /// Centre frequency (Hz, SI shorthand). Optional: omit to
         /// record the session as-is, give one to retune first.
@@ -924,6 +996,70 @@ fn print_text_or_json(v: &Value, json: bool) -> Result<()> {
 
 /// Adapt an op's `McpError` into the CLI's `anyhow` error channel.
 /// Human-readable `trunk` status.
+fn print_trunk_systems(v: &Value) {
+    let txt = |x: &Value| x.as_str().unwrap_or("").to_string();
+    for s in v["systems"].as_array().into_iter().flatten() {
+        let name = txt(&s["name"]);
+        println!(
+            "system {:<6} {} [{}] {}{} · {} talkgroups ({} enc)",
+            txt(&s["sid"]),
+            if name.is_empty() {
+                "(unlisted)".to_string()
+            } else {
+                name
+            },
+            if s["type"].as_str().is_some_and(|t| !t.is_empty()) {
+                txt(&s["type"])
+            } else if s["p25"] == true {
+                "P25".to_string()
+            } else {
+                "not P25".to_string()
+            },
+            if s["followable"] == true {
+                "followable"
+            } else {
+                "names only"
+            },
+            if s["bound"] == true { " · BOUND" } else { "" },
+            s["talkgroups"],
+            s["talkgroups_enc"],
+        );
+        if s["p25"] != true {
+            continue;
+        }
+        for site in s["sites"].as_array().into_iter().flatten() {
+            let ccs: Vec<String> = site["control_hz"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_f64)
+                .map(|f| format!("{:.5}", f / 1e6))
+                .collect();
+            if !ccs.is_empty() {
+                println!(
+                    "    {:<34} {:<15} CC {}",
+                    txt(&site["name"]),
+                    txt(&site["county"]),
+                    ccs.join(" ")
+                );
+            }
+        }
+    }
+    let missing = v["not_downloaded"].as_array().cloned().unwrap_or_default();
+    if !missing.is_empty() {
+        println!("listed in systems.csv, not downloaded:");
+        for m in &missing {
+            println!(
+                "  {:<6} {} [{}] {}",
+                txt(&m["sid"]),
+                txt(&m["name"]),
+                txt(&m["type"]),
+                txt(&m["location"])
+            );
+        }
+    }
+}
+
 fn print_trunk(v: &Value) {
     let mhz = |x: &Value| {
         x.as_f64()
@@ -949,6 +1085,18 @@ fn print_trunk(v: &Value) {
     if sys.is_object() {
         println!("  {}", sys["text"].as_str().unwrap_or(""));
     }
+    if let Some(d) = v["directory"].as_object() {
+        println!(
+            "  names: directory system {} · {}",
+            d["system"].as_str().unwrap_or("?"),
+            d["site"].as_str().unwrap_or("site not announced yet")
+        );
+    }
+    let name = |c: &Value| {
+        c["tg_name"]
+            .as_str()
+            .map_or(String::new(), |n| format!(" {n:<16}"))
+    };
     for i in v["idens"].as_array().into_iter().flatten() {
         println!("  {}", i["text"].as_str().unwrap_or(""));
     }
@@ -956,8 +1104,9 @@ fn print_trunk(v: &Value) {
     println!("calls in progress: {}", calls.len());
     for c in &calls {
         println!(
-            "  TG {:<6} src {:<10} {} MHz{} {}{}",
+            "  TG {:<6}{} src {:<10} {} MHz{} {}{}",
             c["tg"],
+            name(c),
             c["src"].as_u64().map_or("?".to_string(), |s| s.to_string()),
             mhz(&c["freq_hz"]),
             c["slot"]
@@ -980,8 +1129,9 @@ fn print_trunk(v: &Value) {
         println!("recent calls:");
         for c in &recent {
             println!(
-                "  TG {:<6} {:>5.1} s {} MHz{}{}",
+                "  TG {:<6}{} {:>5.1} s {} MHz{}{}",
                 c["tg"],
+                name(c),
                 c["duration_s"].as_f64().unwrap_or(0.0),
                 mhz(&c["freq_hz"]),
                 if c["enc"].as_bool() == Some(true) {
@@ -1145,6 +1295,54 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             emit(&v, json)
         }
         Cmd::Status => emit(&server.status_op().await.map_err(op_err)?, json),
+        Cmd::Decodes {
+            kind,
+            limit,
+            since_ms,
+            query,
+        } => emit(
+            &server
+                .decodes_op(mcp::DecodesArgs {
+                    kind,
+                    limit: Some(limit),
+                    since_ms,
+                    since_seq: None,
+                    query,
+                })
+                .await
+                .map_err(op_err)?,
+            json,
+        ),
+        Cmd::ListenForeign { secs, force } => emit(
+            &server
+                .listen_foreign_op(mcp::ListenForeignArgs {
+                    secs,
+                    force,
+                    note: None,
+                })
+                .await
+                .map_err(op_err)?,
+            json,
+        ),
+        Cmd::Transcripts {
+            kind,
+            since_ms,
+            until_ms,
+            query,
+            limit,
+        } => emit(
+            &server
+                .transcripts_op(mcp::TranscriptsArgs {
+                    kind,
+                    since_ms,
+                    until_ms,
+                    query,
+                    limit,
+                })
+                .await
+                .map_err(op_err)?,
+            json,
+        ),
         Cmd::Caps => emit(
             &server.source_capabilities_op().await.map_err(op_err)?,
             json,
@@ -1509,6 +1707,9 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
         }
         Cmd::Decode {
             preset,
+            preset_flag,
+            redact,
+            transcribe,
             snapshot,
             path,
             freq,
@@ -1516,11 +1717,13 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
         } => {
             let v = server
                 .decode_op(mcp::DecodeArgs {
-                    preset,
+                    preset: preset.or(preset_flag).unwrap_or_default(),
                     snapshot,
                     path,
                     freq_hz: parse_si_opt(freq.as_deref())?,
                     speed,
+                    redact,
+                    transcribe,
                 })
                 .await
                 .map_err(op_err)?;
@@ -1544,7 +1747,10 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             no_voice,
             carriers,
             force,
+            site,
+            system,
         } => {
+            let systems = action == "systems";
             let v = server
                 .trunk_op(mcp::TrunkArgs {
                     action: Some(action),
@@ -1555,11 +1761,16 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     voice: Some(!no_voice),
                     max_carriers: carriers,
                     force,
+                    site,
+                    system,
                     note: None,
                 })
                 .await
                 .map_err(op_err)?;
-            if json {
+            if systems && !json {
+                print_trunk_systems(&v);
+                Ok(())
+            } else if json {
                 emit(&v, json)
             } else {
                 print_trunk(v.get("last").unwrap_or(&v));
@@ -1576,6 +1787,9 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             no_station,
             secs,
             force,
+            redact,
+            capture,
+            until,
         } => {
             let v = server
                 .listen_op(mcp::ListenArgs {
@@ -1592,6 +1806,9 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     station: Some(!no_station),
                     secs,
                     force,
+                    redact,
+                    capture_out: capture,
+                    until,
                     note: None,
                 })
                 .await
@@ -1940,6 +2157,8 @@ async fn capture(cmd: CaptureCmd, server: &FerriteServer, json: bool) -> Result<
             let snap = server
                 .decodes_op(mcp::DecodesArgs {
                     kind: Some("jobs".into()),
+                    limit: Some(0),
+                    ..mcp::DecodesArgs::default()
                 })
                 .await
                 .map_err(op_err)?;

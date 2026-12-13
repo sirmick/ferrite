@@ -462,6 +462,10 @@ pub async fn get_source(State(state): State<AppState>) -> Json<SourceConfig> {
     Json(state.get_source().await)
 }
 
+/// How long `PATCH /api/source` waits for the probe + open (an SDRplay
+/// open is ~3 s; the caps probe alone may take its 10 s timeout).
+const SOURCE_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
+
 /// `PATCH /api/source` — store a new source config. Same rules as
 /// `PATCH /api/flowgraph`. The response carries a `source_readback` when
 /// the running source is a `SoapySource`, so the UI can reconcile its
@@ -471,10 +475,23 @@ pub async fn patch_source(
     Json(new_source): Json<SourceConfig>,
 ) -> Result<Json<ReconfigureResponse>, AppError> {
     tracing::info!(type_name = %new_source.type_name, params = ?new_source.params, "PATCH /api/source");
-    let plan = state
-        .patch_source(new_source)
+    // A wedged SDRplay API can block the driver's open forever (seen
+    // after the service restarted under a running ferrited). Stop waiting
+    // so the caller gets an answer it can act on; the stuck driver call
+    // itself can't be cancelled — only a daemon restart frees it.
+    let plan = tokio::time::timeout(SOURCE_OPEN_TIMEOUT, state.patch_source(new_source.clone()))
         .await
+        .map_err(|_| {
+            AppError::unavailable(
+                "RADIO_OPEN_TIMEOUT",
+                format!(
+                    "opening the radio didn't finish in {} s — the driver is wedged. SDRplay:                      `sudo systemctl restart sdrplay`, then restart ferrited (the stuck open                      holds the old API session).",
+                    SOURCE_OPEN_TIMEOUT.as_secs()
+                ),
+            )
+        })?
         .map_err(|e| AppError::radio_or_bad_request("RECONFIGURE_FAILED", &e))?;
+    crate::radio_memory::remember(&new_source);
     let mut resp = reconfigure_response(plan);
     resp.source_readback = state.source_readback().await;
     resp.notes = state
@@ -535,6 +552,26 @@ pub async fn pipeline_stop(State(state): State<AppState>) -> Json<PipelineStatus
 /// dialog without hard-coding field shapes per block type.
 pub async fn list_block_schemas() -> Json<Vec<crate::block_schema::BlockSchemaDto>> {
     Json(crate::block_schema::all_block_schemas())
+}
+
+/// `GET /api/transcripts?kind=trunk_text&since_ms=&until_ms=&query=&limit=`
+/// — the on-disk transcript log (every live-voice / trunk-call transcript,
+/// beyond the store's last 512): the newest `limit` (default 200) lines
+/// in the window (default the last 24 h) matching `query`.
+pub async fn get_transcripts(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<crate::transcript_log::Query>,
+) -> Json<serde_json::Value> {
+    let root = crate::transcript_log::dir(
+        state
+            .captures_dir()
+            .unwrap_or_else(|| std::path::Path::new("/tmp/ferrite-captures")),
+    );
+    Json(
+        tokio::task::spawn_blocking(move || crate::transcript_log::read(&root, &q))
+            .await
+            .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() })),
+    )
 }
 
 /// `GET /api/state` — the entire server-side store as

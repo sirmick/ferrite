@@ -1,8 +1,8 @@
 {
-  "$comment": "Frequency presets surfaced in the Bands panel. Each group renders as a collapsible section. `hz` is the desired listen frequency; `vfo_offset_hz` (optional, default 0) shifts the SDR centre off the signal to avoid a DC-spike pollution \u2014 applied as center_freq_hz = hz + vfo_offset_hz and freq_shift_hz = -vfo_offset_hz, so the signal still lands at baseband. `mode` drives the panel's two actions: the `Tune` button moves frequency only (demod chain unchanged), while `+RX` loads the canonical receiver preset for `mode` (WFM\u2192wbfm, NBFM\u2192nbfm, AM\u2192wbam, USB\u2192usb, LSB\u2192lsb, CW\u2192cw, FT8/FT4\u2192ft8-ft8/ft8-ft4, WSPR\u2192wspr, NAVTEX\u2192navtex, AIS\u2192ais, ADS-B\u2192adsb, ISM\u2192rtl433-433, WX\u2192nwr, APRS\u2192packet; remaining HF data modes are authored as USB pending the bandplan hard-ref pass) then tunes \u2014 a coherent end-to-end chain, same as picking it from the Signal Catalog. `+RX` is disabled when no receiver preset matches the mode (data-only GMSK/Pulse/OOK\u00b7FSK) or that preset isn't installed in this build. User-editable.",
+  "$comment": "Frequency presets surfaced in the Bands panel. Each group renders as a collapsible section. `hz` is the desired listen frequency; `vfo_offset_hz` (optional, default 0) shifts the SDR centre off the signal to avoid a DC-spike pollution — applied as center_freq_hz = hz + vfo_offset_hz and freq_shift_hz = -vfo_offset_hz, so the signal still lands at baseband. `mode` drives the panel's two actions: the `Tune` button moves frequency only (demod chain unchanged), while `+RX` loads the canonical receiver preset for `mode` (WFM→wbfm, NBFM→nbfm, AM→wbam, USB→usb, LSB→lsb, CW→cw, FT8/FT4→ft8-ft8/ft8-ft4, WSPR→wspr, NAVTEX→navtex, AIS→ais, ADS-B→adsb, ISM→rtl433-433, WX→nwr, APRS→packet, RTTY/PSK31/MT63/THROB/DOMINOEX/CONTESTIA/OLIVIA→their fldigi presets, RSID→rsid, WEFAX→wefax (hz = assigned − 1.9 kHz), PAGER→pager, DMR→dmr, TRUNK→trunk-p25 (a mode preset: +RX loads it and does not re-tune)) then tunes — a coherent end-to-end chain, same as picking it from the Signal Catalog. `+RX` is disabled when no receiver preset matches the mode (data-only GMSK/Pulse/OOK·FSK) or that preset isn't installed in this build. User-editable.",
   "groups": [
     {
-      "name": "FM broadcast (NA, 87.9\u2013107.9 MHz)",
+      "name": "FM broadcast (NA, 87.9–107.9 MHz)",
       "entries": [
         {
           "label": "87.9 MHz",
@@ -512,7 +512,7 @@
       ]
     },
     {
-      "name": "AM broadcast (NA, 540\u20131700 kHz)",
+      "name": "AM broadcast (NA, 540–1700 kHz)",
       "entries": [
         {
           "label": "540 kHz",
@@ -1142,57 +1142,57 @@
       ]
     },
     {
-      "name": "Marine VHF (156\u2013162 MHz)",
+      "name": "Marine VHF (156–162 MHz)",
       "entries": [
         {
-          "label": "Ch 06 \u2014 safety",
+          "label": "Ch 06 — safety",
           "hz": 156300000,
           "mode": "NBFM"
         },
         {
-          "label": "Ch 09 \u2014 calling (recreational)",
+          "label": "Ch 09 — calling (recreational)",
           "hz": 156450000,
           "mode": "NBFM"
         },
         {
-          "label": "Ch 13 \u2014 bridge-to-bridge",
+          "label": "Ch 13 — bridge-to-bridge",
           "hz": 156650000,
           "mode": "NBFM"
         },
         {
-          "label": "Ch 16 \u2014 distress / hailing",
+          "label": "Ch 16 — distress / hailing",
           "hz": 156800000,
           "mode": "NBFM"
         },
         {
-          "label": "Ch 22A \u2014 USCG liaison",
+          "label": "Ch 22A — USCG liaison",
           "hz": 157100000,
           "mode": "NBFM"
         },
         {
-          "label": "Ch 68 \u2014 non-commercial",
+          "label": "Ch 68 — non-commercial",
           "hz": 156425000,
           "mode": "NBFM"
         },
         {
-          "label": "Ch 70 \u2014 DSC (digital)",
+          "label": "Ch 70 — DSC (digital)",
           "hz": 156525000,
           "mode": "NBFM"
         },
         {
-          "label": "Ch 72 \u2014 non-commercial",
+          "label": "Ch 72 — non-commercial",
           "hz": 156625000,
           "mode": "NBFM"
         },
         {
-          "label": "AIS-1/2 (162.000) \u2014 pair centre",
+          "label": "AIS-1/2 (162.000) — pair centre",
           "hz": 162000000,
           "mode": "AIS"
         }
       ]
     },
     {
-      "name": "FRS / GMRS (462\u2013467 MHz)",
+      "name": "FRS / GMRS (462–467 MHz)",
       "entries": [
         {
           "label": "Ch 1",
@@ -1222,7 +1222,7 @@
       ]
     },
     {
-      "name": "Citizens Band (26.965\u201327.405 MHz)",
+      "name": "Citizens Band (26.965–27.405 MHz)",
       "entries": [
         {
           "label": "Ch 01",
@@ -1230,27 +1230,27 @@
           "mode": "AM"
         },
         {
-          "label": "Ch 09 \u2014 emergency",
+          "label": "Ch 09 — emergency",
           "hz": 27065000,
           "mode": "AM"
         },
         {
-          "label": "Ch 17 \u2014 westbound truckers",
+          "label": "Ch 17 — westbound truckers",
           "hz": 27165000,
           "mode": "AM"
         },
         {
-          "label": "Ch 19 \u2014 highway / truckers",
+          "label": "Ch 19 — highway / truckers",
           "hz": 27185000,
           "mode": "AM"
         },
         {
-          "label": "Ch 36 \u2014 SSB calling (LSB)",
+          "label": "Ch 36 — SSB calling (LSB)",
           "hz": 27365000,
           "mode": "LSB"
         },
         {
-          "label": "Ch 38 \u2014 SSB DX (LSB)",
+          "label": "Ch 38 — SSB DX (LSB)",
           "hz": 27385000,
           "mode": "LSB"
         },
@@ -1262,7 +1262,7 @@
       ]
     },
     {
-      "name": "Aviation (118\u2013137 MHz)",
+      "name": "Aviation (118–137 MHz)",
       "entries": [
         {
           "label": "Emergency (guard)",
@@ -1342,7 +1342,92 @@
       ]
     },
     {
-      "name": "Ham 80m (3.5\u20134.0 MHz)",
+      "name": "Weather fax (HF, NOAA)",
+      "entries": [
+        {
+          "label": "NMC Pt Reyes 4346 kHz",
+          "hz": 4344100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NMC Pt Reyes 8682 kHz",
+          "hz": 8680100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NMC Pt Reyes 12786 kHz",
+          "hz": 12784100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NMC Pt Reyes 17151.2 kHz",
+          "hz": 17149300,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NMC Pt Reyes 22527 kHz",
+          "hz": 22525100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "KVM70 Honolulu 9982.5 kHz",
+          "hz": 9980600,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "KVM70 Honolulu 11090 kHz",
+          "hz": 11088100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "KVM70 Honolulu 16135 kHz",
+          "hz": 16133100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NOJ Kodiak 2054 kHz",
+          "hz": 2052100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NOJ Kodiak 4298 kHz",
+          "hz": 4296100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NOJ Kodiak 8459 kHz",
+          "hz": 8457100,
+          "mode": "WEFAX"
+        },
+        {
+          "label": "NOJ Kodiak 12412.5 kHz",
+          "hz": 12410600,
+          "mode": "WEFAX"
+        }
+      ]
+    },
+    {
+      "name": "Trunked radio (P25)",
+      "entries": [
+        {
+          "label": "San Jose — SVRCS (P25 CC 774.20625)",
+          "hz": 774206250,
+          "mode": "TRUNK"
+        }
+      ]
+    },
+    {
+      "name": "Paging (929–932 MHz)",
+      "entries": [
+        {
+          "label": "FLEX 929.614 (local)",
+          "hz": 929614000,
+          "mode": "PAGER"
+        }
+      ]
+    },
+    {
+      "name": "Ham 80m (3.5–4.0 MHz)",
       "entries": [
         {
           "label": "CW DX",
@@ -1367,17 +1452,17 @@
         {
           "label": "RTTY",
           "hz": 3588500,
-          "mode": "USB"
+          "mode": "RTTY"
         },
         {
           "label": "PSK31",
           "hz": 3578500,
-          "mode": "USB"
+          "mode": "PSK31"
         },
         {
           "label": "MT63",
           "hz": 3586500,
-          "mode": "USB"
+          "mode": "MT63"
         },
         {
           "label": "SSB",
@@ -1387,7 +1472,7 @@
       ]
     },
     {
-      "name": "Ham 40m (7.0\u20137.3 MHz)",
+      "name": "Ham 40m (7.0–7.3 MHz)",
       "entries": [
         {
           "label": "CW",
@@ -1412,47 +1497,57 @@
         {
           "label": "RTTY",
           "hz": 7088500,
-          "mode": "USB"
+          "mode": "RTTY"
         },
         {
           "label": "PSK31",
           "hz": 7068500,
-          "mode": "USB"
+          "mode": "PSK31"
         },
         {
           "label": "MT63",
           "hz": 7071500,
-          "mode": "USB"
+          "mode": "MT63"
         },
         {
           "label": "THROB",
           "hz": 7088500,
-          "mode": "USB"
+          "mode": "THROB"
         },
         {
           "label": "DominoEX",
           "hz": 7073500,
-          "mode": "USB"
+          "mode": "DOMINOEX"
         },
         {
           "label": "Contestia",
           "hz": 7073500,
-          "mode": "USB"
+          "mode": "CONTESTIA"
         },
         {
           "label": "Olivia",
           "hz": 7071400,
-          "mode": "USB"
+          "mode": "OLIVIA"
         },
         {
           "label": "SSB",
           "hz": 7200000,
           "mode": "LSB"
+        },
+        {
+          "label": "W1AW bulletins (7.095)",
+          "hz": 7093500,
+          "mode": "RTTY"
+        },
+        {
+          "label": "RSID watch (auto-identify)",
+          "hz": 7070000,
+          "mode": "RSID"
         }
       ]
     },
     {
-      "name": "Ham 20m (14.0\u201314.35 MHz)",
+      "name": "Ham 20m (14.0–14.35 MHz)",
       "entries": [
         {
           "label": "CW",
@@ -1477,47 +1572,57 @@
         {
           "label": "RTTY",
           "hz": 14083500,
-          "mode": "USB"
+          "mode": "RTTY"
         },
         {
           "label": "PSK31",
           "hz": 14068500,
-          "mode": "USB"
+          "mode": "PSK31"
         },
         {
           "label": "MT63",
           "hz": 14107500,
-          "mode": "USB"
+          "mode": "MT63"
         },
         {
           "label": "THROB",
           "hz": 14083500,
-          "mode": "USB"
+          "mode": "THROB"
         },
         {
           "label": "DominoEX",
           "hz": 14075500,
-          "mode": "USB"
+          "mode": "DOMINOEX"
         },
         {
           "label": "Contestia",
           "hz": 14073500,
-          "mode": "USB"
+          "mode": "CONTESTIA"
         },
         {
           "label": "Olivia",
           "hz": 14071400,
-          "mode": "USB"
+          "mode": "OLIVIA"
         },
         {
           "label": "SSB DX",
           "hz": 14200000,
           "mode": "USB"
+        },
+        {
+          "label": "W1AW bulletins (14.095)",
+          "hz": 14093500,
+          "mode": "RTTY"
+        },
+        {
+          "label": "RSID watch (auto-identify)",
+          "hz": 14070000,
+          "mode": "RSID"
         }
       ]
     },
     {
-      "name": "Ham 17m (18.068\u201318.168 MHz)",
+      "name": "Ham 17m (18.068–18.168 MHz)",
       "entries": [
         {
           "label": "FT8",
@@ -1542,7 +1647,7 @@
       ]
     },
     {
-      "name": "Ham 15m (21.0\u201321.45 MHz)",
+      "name": "Ham 15m (21.0–21.45 MHz)",
       "entries": [
         {
           "label": "FT8",
@@ -1562,12 +1667,12 @@
         {
           "label": "RTTY",
           "hz": 21088500,
-          "mode": "USB"
+          "mode": "RTTY"
         },
         {
           "label": "PSK31",
           "hz": 21068500,
-          "mode": "USB"
+          "mode": "PSK31"
         },
         {
           "label": "SSB",
@@ -1577,7 +1682,7 @@
       ]
     },
     {
-      "name": "Ham 10m (28.0\u201329.7 MHz)",
+      "name": "Ham 10m (28.0–29.7 MHz)",
       "entries": [
         {
           "label": "FT8",
@@ -1597,12 +1702,12 @@
         {
           "label": "RTTY",
           "hz": 28088500,
-          "mode": "USB"
+          "mode": "RTTY"
         },
         {
           "label": "PSK31",
           "hz": 28118500,
-          "mode": "USB"
+          "mode": "PSK31"
         },
         {
           "label": "SSB calling",
@@ -1617,7 +1722,7 @@
       ]
     },
     {
-      "name": "Ham 6m (50\u201354 MHz)",
+      "name": "Ham 6m (50–54 MHz)",
       "entries": [
         {
           "label": "SSB calling",
@@ -1647,7 +1752,7 @@
       ]
     },
     {
-      "name": "Ham 2m (144\u2013148 MHz)",
+      "name": "Ham 2m (144–148 MHz)",
       "entries": [
         {
           "label": "SSB calling",
@@ -1673,7 +1778,7 @@
       ]
     },
     {
-      "name": "Ham 1.25m (222\u2013225 MHz)",
+      "name": "Ham 1.25m (222–225 MHz)",
       "entries": [
         {
           "label": "FM simplex calling",
@@ -1683,7 +1788,7 @@
       ]
     },
     {
-      "name": "Ham 70cm (420\u2013450 MHz)",
+      "name": "Ham 70cm (420–450 MHz)",
       "entries": [
         {
           "label": "SSB calling",
@@ -1694,11 +1799,16 @@
           "label": "FM simplex calling",
           "hz": 446000000,
           "mode": "NBFM"
+        },
+        {
+          "label": "DMR 441.850 (local repeater)",
+          "hz": 441850000,
+          "mode": "DMR"
         }
       ]
     },
     {
-      "name": "Ham 33cm (902\u2013928 MHz)",
+      "name": "Ham 33cm (902–928 MHz)",
       "entries": [
         {
           "label": "FM simplex calling",
@@ -1903,7 +2013,7 @@
       ]
     },
     {
-      "name": "Ham 30m (10.1\u201310.15 MHz)",
+      "name": "Ham 30m (10.1–10.15 MHz)",
       "entries": [
         {
           "label": "CW",
@@ -1928,17 +2038,17 @@
         {
           "label": "RTTY",
           "hz": 10142000,
-          "mode": "USB"
+          "mode": "RTTY"
         },
         {
           "label": "PSK31",
           "hz": 10142000,
-          "mode": "USB"
+          "mode": "PSK31"
         }
       ]
     },
     {
-      "name": "Ham 12m (24.89\u201324.99 MHz)",
+      "name": "Ham 12m (24.89–24.99 MHz)",
       "entries": [
         {
           "label": "FT8",

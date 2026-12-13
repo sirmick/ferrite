@@ -11,12 +11,13 @@
   // knows the plumbing is wired but the pipeline hasn't started.
 
   import { flow, type FlowSide } from '$lib/logs/flowStore.svelte';
+  import StreamStats from './StreamStats.svelte';
 
   // The node-side snapshot arrives via the store mirror (`flowdiag`
   // kind over the event bus), not the log stream. The ingest effect lives at
   // the store layer (`flowStore.svelte.ts`) so it runs whenever the app
   // is up — not just when this panel is mounted. Gating it on FlowPanel
-  // visibility broke `HealthDots`, which depends on the freshness of
+  // visibility broke the connection health (LOGS → Connection, the tab dot), which depends on the freshness of
   // `flow.node` regardless of which tab is open.
   // The browser side is fed directly from the runner; nothing to
   // poll there.
@@ -44,6 +45,7 @@
 </script>
 
 <div class="flex h-full w-full flex-col overflow-y-auto bg-[color:var(--color-bg)] text-xs">
+  <StreamStats />
   {#each [['node', flow.node], ['browser', flow.browser]] as [label, side] (label)}
     <section class="border-b border-slate-900">
       <header

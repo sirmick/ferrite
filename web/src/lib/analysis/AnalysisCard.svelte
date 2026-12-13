@@ -18,6 +18,10 @@
   const byLabel = $derived(rec.by === 'mcp' ? 'AI' : rec.by === 'cli' ? 'CLI' : 'UI');
   const title = $derived.by(() => {
     const p = rec.params ?? {};
+    if (rec.tool === 'listen' || rec.tool === 'decode') {
+      const frequency = p.freq_hz ?? p.carrier_hz;
+      return frequency == null ? rec.tool : `${rec.tool} @ ${mhz(frequency)} MHz`;
+    }
     if (rec.tool === 'envelope') return `envelope @ ${mhz(p.freq_hz ?? 0)} MHz`;
     if (rec.tool === 'inspect') return `inspect @ ${mhz(p.freq_hz ?? 0)} MHz`;
     if (rec.tool === 'sigwiki') {

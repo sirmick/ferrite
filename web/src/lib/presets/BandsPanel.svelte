@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { bands, type BandEntry } from './bands';
+  import { bands, type BandEntry, type BandGroup } from './bands';
+  import { fetchDirectory, trunkBandGroup } from '$lib/api/trunk';
   import { pipeline } from '$lib/pipeline.svelte';
-  import { presetSlugForMode } from './receivers';
+  import { presetOwnsTuning, presetSlugForMode } from './receivers';
   import { presetDocBySlug } from './catalog';
 
   // Receiver presets that actually shipped in this build. `+RX` is
@@ -13,12 +14,30 @@
     return slug && installedSlugs.has(slug) ? slug : null;
   }
 
+  // Trunked systems from the operator's directory (RadioReference
+  // exports on the daemon) — one +RX per nearby site, built at runtime.
+  let trunkGroup = $state<BandGroup | null>(null);
+  $effect(() => {
+    void (async () => {
+      try {
+        const [dir, station] = await Promise.all([
+          fetchDirectory(),
+          fetch('/api/station').then((r) => (r.ok ? r.json() : null)),
+        ]);
+        trunkGroup = trunkBandGroup(dir, station?.grid ?? null);
+      } catch {
+        trunkGroup = null;
+      }
+    })();
+  });
+  let groups = $derived(trunkGroup ? [...bands, trunkGroup] : bands);
+
   let openGroups = $state<Record<string, boolean>>({});
   function toggle(name: string) {
     openGroups[name] = !(openGroups[name] ?? defaultOpen(name));
   }
   function defaultOpen(name: string): boolean {
-    return bands[0]?.name === name;
+    return groups[0]?.name === name;
   }
 
   function fmtHz(hz: number): string {
@@ -85,8 +104,15 @@
       // chain (and the server re-merges live source params over the
       // new preset's hints), so the explicit tuneFreq() afterwards is
       // what lands us on the band entry's actual frequency + VFO.
+      if (e.trunk) {
+        // A directory site: its control channels and window, server-planned.
+        if (await pipeline.followTrunkSite(e.trunk.site, e.trunk.system)) selectedKey = key;
+        return;
+      }
       await setReceiver(e);
-      await tuneFreq(e);
+      // A mode preset (trunk following) brings its own window — tuning
+      // after it would pull the radio off its control channel.
+      if (!presetOwnsTuning(e.mode)) await tuneFreq(e);
       selectedKey = key;
     } finally {
       busy = false;
@@ -121,7 +147,7 @@
     </div>
   </div>
   <div class="min-h-0 flex-1 overflow-y-auto">
-    {#each bands as group (group.name)}
+    {#each groups as group (group.name)}
       {@const isOpen = openGroups[group.name] ?? defaultOpen(group.name)}
       <div class="border-b border-slate-900">
         <button
@@ -152,8 +178,10 @@
                   <button
                     type="button"
                     class="rounded border border-slate-700 px-1.5 leading-tight text-slate-300 hover:border-slate-500 hover:text-slate-100 disabled:cursor-wait disabled:opacity-50"
-                    disabled={!pipeline.source || busy}
-                    title="Tune the SDR to this frequency (demod chain unchanged)"
+                    disabled={!pipeline.source || busy || presetOwnsTuning(entry.mode)}
+                    title={presetOwnsTuning(entry.mode)
+                      ? 'This mode tunes itself — use +RX'
+                      : 'Tune the SDR to this frequency (demod chain unchanged)'}
                     onclick={() => void onTune(key, entry)}
                   >
                     Tune
@@ -162,9 +190,11 @@
                     type="button"
                     class="rounded border border-sky-800 px-1.5 leading-tight text-sky-300 hover:border-sky-500 hover:text-sky-100 disabled:cursor-not-allowed disabled:border-slate-800 disabled:text-slate-600 disabled:opacity-60"
                     disabled={!pipeline.source || busy || !rxId}
-                    title={rxId
-                      ? `Tune here and load the ${rxId} receiver preset`
-                      : `No receiver preset for ${entry.mode ?? 'this mode'} — use Tune`}
+                    title={entry.trunk
+                      ? `Follow ${entry.trunk.site} (system ${entry.trunk.system}) — its control channels and voice`
+                      : rxId
+                        ? `Tune here and load the ${rxId} receiver preset`
+                        : `No receiver preset for ${entry.mode ?? 'this mode'} — use Tune`}
                     onclick={() => void onTuneRx(key, entry)}
                   >
                     +RX

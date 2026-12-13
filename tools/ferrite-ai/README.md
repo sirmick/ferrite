@@ -1,6 +1,38 @@
 # ferrite-ai
 
-The in-app AI. Runs Claude Code through the ACP adapter
+## Choose how to connect
+
+For an external assistant such as OpenCode, Claude Code or Codex, use
+[direct MCP setup](../../docs/02-protocol.md#client-setup). Only the daemon
+and `ferrite-ctl` are required. The [agent skill](../../.agents/skills/ferrite/SKILL.md)
+describes the shared workflow.
+
+For conversations inside Ferrite, this sidecar provides the two adapters
+below. Select one in the AI panel. Provider login and session handling
+depend on the adapter.
+
+## Codex
+
+Install the Codex CLI (tested with 0.177.3), run `codex login` on the
+sidecar host, and select **codex** in the AI panel. For a command-line
+turn, send `"model": "codex"` to `/api/ai/prompt`. To make Codex the
+default, run `FERRITE_AI_MODEL=codex ./run.sh` from the repository root.
+Set `FERRITE_CODEX_MODEL` to request a specific underlying model.
+
+Explorer, Decoder and Diagnose automatically approve calls to the
+Ferrite MCP server. Chat omits the server. Only expose the UI and
+daemon to trusted operators. Prompts, station context and tool results
+go to the selected provider. The CLI runs read-only with shell, apps,
+plugins and web search disabled. It uses the local login and skips user
+config. The panel receives completed messages and live tool events.
+
+Codex resumes its own thread for follow-ups while the sidecar runs.
+Switching providers, resetting, or restarting the sidecar starts a new
+Codex conversation. The panel still shows the shared event history.
+
+## Claude Code (default)
+
+Runs Claude Code through the ACP adapter
 ([`claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp),
 Agent Client Protocol over stdio — see `acp.ts`), the way wash drives
 agents. ACP gives the full session stream: summarised thinking, reply

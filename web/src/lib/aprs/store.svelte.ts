@@ -114,7 +114,17 @@ const linesD = $derived.by<ConsoleLine[]>(() =>
   }),
 );
 
+// Selection (ICAO / callsign), shared by the map (main pane) and the
+// list (right pane) so picking either highlights the other.
+let selectedS = $state<string | null>(null);
+
 export const aprs = {
+  get selected(): string | null {
+    return selectedS;
+  },
+  set selected(id: string | null) {
+    selectedS = id;
+  },
   get stations(): AprsStation[] {
     return stationsD;
   },
@@ -130,6 +140,7 @@ export const aprs = {
   attach(_client?: unknown, _streamId?: unknown): void {},
   detach(): void {},
   reset(): void {
+    selectedS = null;
     void fetch('/api/state/aprs/reset', { method: 'POST' }).catch(() => {});
   },
 };

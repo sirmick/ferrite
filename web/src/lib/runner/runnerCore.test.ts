@@ -141,8 +141,9 @@ describe('RunnerCore', () => {
     if (!resp.ok || resp.kind !== 'load') throw new Error('wrong kind');
     expect(new Set(resp.data.blocks)).toEqual(new Set(['src', 'demod', 'sink']));
     expect(Object.keys(resp.data.audioSabs)).toEqual(['sink']);
-    // Capacity (4096 f32 samples) + 64-byte header.
-    expect(resp.data.audioSabs.sink.byteLength).toBe(4096 * 4 + 64);
+    // Capacity + 64-byte header; the ring is floored at 2^16 samples
+    // (the worklet's jitter buffer), above the block's 4096.
+    expect(resp.data.audioSabs.sink.byteLength).toBe(65_536 * 4 + 64);
     expect(clients).toHaveLength(1);
   });
 

@@ -48,8 +48,15 @@ export interface ViewSpec {
 
 /** A decode Journal for a text-producing append-log kind: the preset
  *  wires `ui:<kind>`, the view lists its records as text lines. */
-function journal(sink: string, label: string): ViewSpec {
-  return { id: `journal:${sink}`, pane: 'left', sink, label, props: { kind: sink, label } };
+function journal(sink: string, label: string, pane: Pane = 'left'): ViewSpec {
+  return {
+    id: `journal:${sink}`,
+    pane,
+    defaultRight: pane === 'right',
+    sink,
+    label,
+    props: { kind: sink, label },
+  };
 }
 
 export const VIEW_SPECS: ViewSpec[] = [
@@ -59,13 +66,18 @@ export const VIEW_SPECS: ViewSpec[] = [
   { id: 'adsb', pane: 'left', sink: 'adsb', label: 'ADS-B' },
   // APRS (AX.25 packet) — station map + table + packet console.
   { id: 'aprs', pane: 'left', sink: 'aprs', label: 'APRS' },
+  // Decoded pictures (WEFAX charts, …) — the chart is the content.
+  { id: 'image', pane: 'left', sink: 'image', label: 'Images' },
   // fldigi family (RTTY/PSK31/CW/MT63/Olivia/…/RSID) — RX-text Journal.
   { id: 'fldigi', pane: 'left', sink: 'fldigi', label: 'Journal' },
   // Text decoders that are not keyboard modes: one Journal each, so the
   // pager / NWR / rtl_433 presets (which also have an AudioSink, for
   // listening) show their decodes rather than the voice Transcript.
   journal('pager', 'Pager'),
-  journal('eas', 'EAS'),
+  // EAS / SAME alerts ride a voice channel (NOAA Weather Radio): the
+  // alert log is a side-pane companion, leaving the main pane to the
+  // voice Transcript.
+  journal('eas', 'EAS', 'right'),
   journal('rtl_433', 'rtl_433'),
   // Digital-voice calls (DmrDecode / DsdHelper): one short line per
   // call — a right-pane companion to the Transcript, not the content.
@@ -77,6 +89,12 @@ export const VIEW_SPECS: ViewSpec[] = [
     label: 'Calls',
     props: { kind: 'dsd', label: 'Calls' },
   },
+  // Contact lists — the sortable list half of a map view, as a right-pane
+  // companion (the map stays the main-pane content). Shown by default.
+  { id: 'ft8:list', pane: 'right', defaultRight: true, sink: 'ft8', label: 'Decodes' },
+  { id: 'adsb:list', pane: 'right', defaultRight: true, sink: 'adsb', label: 'Aircraft' },
+  { id: 'aprs:list', pane: 'right', defaultRight: true, sink: 'aprs', label: 'Stations' },
+  { id: 'sensors:rtl_433', pane: 'right', defaultRight: true, sink: 'rtl_433', label: 'Sensors' },
   // Trunk following (P25Trunk): who's talking on the system now and
   // recent calls with playback — the companion to the wideband waterfall.
   {
@@ -86,6 +104,9 @@ export const VIEW_SPECS: ViewSpec[] = [
     sink: 'trunk',
     label: 'Trunk calls',
   },
+  // …and what was said: every recorded clear call transcribed by the
+  // daemon's offline model (`trunk_text`) — the main-pane reading view.
+  { id: 'trunk:text', pane: 'left', sink: 'trunk', label: 'Trunk transcript' },
   // Speech-to-text. Advertised whenever the preset has an AudioSink (it
   // *could* be transcribed); picking it turns transcription on. Offered
   // only when no *left-pane decoder view* applies (see `paneViewsOf`):

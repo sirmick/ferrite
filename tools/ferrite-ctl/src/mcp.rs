@@ -337,6 +337,9 @@ impl Http {
         );
         let mut opts = MqttOptions::new(id, host, port);
         opts.set_keep_alive(Duration::from_secs(15));
+        // rumqttc's 10 kB default refuses a job record carrying its
+        // window's live decodes (a trunk capture's ran 13 kB).
+        opts.set_max_packet_size(8 * 1024 * 1024, 8 * 1024 * 1024);
         let (client, mut eventloop) = AsyncClient::new(opts, 64);
         let kind = kind.trim_matches('/');
         let topic = format!("ferrite/state/{kind}");
@@ -614,6 +617,16 @@ pub struct TranscribeArgs {
 pub struct ReferenceImageArgs {
     /// Preset name (`cw`, `ft8`, `pager`, … — see `list_presets`).
     pub preset: String,
+}
+
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct DecodedImageArgs {
+    /// Picture id (the `id` of a `kind=image` record). Omit for the newest.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Only this mode (`wefax`, …) when picking the newest.
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -956,15 +969,14 @@ pub struct EmitterSettingsArgs {
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct DecodeArgs {
     /// Decoder preset slug (`dsd-fme`, `dmr`, `rtl433-433`, `pager`,
-    /// `adsb`, …). FT8 / WSPR / fldigi modes are refused (wall-clock
-    /// slots / shared state) — `listen` to those live.
+    /// `adsb`, `ft8-ft8`, `wspr`, `cw`, `rtty-45-170`, …).
     pub preset: String,
     /// A kept snapshot id (`snap-…` from `snapshot` / `inspect`).
     #[serde(default)]
     pub snapshot: Option<String>,
     /// Or a `.cf32` capture path (its sidecar `.json` gives rate and
-    /// centre) under the captures dir or /tmp/ferrite-captures — what
-    /// `start_capture_iq` writes.
+    /// centre) under the captures dir, `tests/modes/` or
+    /// /tmp/ferrite-captures — what `start_capture_iq` writes.
     #[serde(default)]
     pub path: Option<String>,
     /// Channel to decode, Hz (default: the recording's centre).
@@ -973,6 +985,14 @@ pub struct DecodeArgs {
     /// Playback speed × real time (default 4).
     #[serde(default)]
     pub speed: Option<f64>,
+    /// Replace private message bodies (pager) with `<redacted N chars>`.
+    #[serde(default)]
+    pub redact: bool,
+    /// Also transcribe the audio (node-side sherpa): `transcribe`
+    /// records come back with the decodes — how a voice channel (am,
+    /// nbfm, usb, lsb, nwr) is proven from a capture.
+    #[serde(default)]
+    pub transcribe: bool,
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -1010,6 +1030,19 @@ pub struct ListenArgs {
     /// Leave the spectrum analyzer if it holds the radio.
     #[serde(default)]
     pub force: bool,
+    /// Replace private message bodies (pager) with `<redacted N chars>`.
+    #[serde(default)]
+    pub redact: bool,
+    /// Record the channel IQ (`.cf32` + sidecar) for exactly the listen
+    /// window — the reply's decodes are then that capture's live proof
+    /// (`decode` it later to check replay = live). E.g.
+    /// `tests/modes/<slug>/capture.cf32`.
+    #[serde(default)]
+    pub capture_out: Option<String>,
+    /// Stop early once this many decodes arrived (`secs` is the
+    /// ceiling) — bursty channels: APRS, pagers, rtl_433.
+    #[serde(default)]
+    pub until: Option<u64>,
     /// Optional "why" note for the activity transcript.
     #[serde(default)]
     pub note: Option<String>,
@@ -1045,6 +1078,15 @@ pub struct TrunkArgs {
     /// `start`: take the radio from a running receiver / the analyzer.
     #[serde(default)]
     pub force: bool,
+    /// `start`: follow a site from the trunked-system directory by name
+    /// (substring, e.g. `"loma prieta"`) — its control channels and a
+    /// window over its voice channels — instead of `cc_hz`.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// `start`: the directory system (RadioReference sid) when `site`
+    /// matches in several.
+    #[serde(default)]
+    pub system: Option<String>,
     /// Optional "why" note for the activity transcript.
     #[serde(default)]
     pub note: Option<String>,
@@ -1102,14 +1144,114 @@ pub struct SignalsArgs {
     pub max_age_ms: Option<u64>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Default, Debug, Deserialize, schemars::JsonSchema)]
 pub struct DecodesArgs {
     /// Decoder kind to fetch — `aprs`, `adsb`, `ais`, `ft8`, `wspr`,
     /// `pager`, `transcribe`, `signals`, `rds`, … Omit for the whole
     /// store (every kind at once).
     #[serde(default)]
     pub kind: Option<String>,
+    /// With `kind`: return only the newest N `recent` records (default
+    /// 100; 0 = all). The reply says `total` and `truncated`.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// With `kind`: only records folded at or after this Unix time (ms).
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    /// With `kind`: only records with a `seq` above this (the last one
+    /// you saw).
+    #[serde(default)]
+    pub since_seq: Option<u64>,
+    /// With `kind`: only records whose JSON contains this text
+    /// (case-insensitive) — `"engine 34"`, `"SJFD"`, `"veterans"`.
+    #[serde(default)]
+    pub query: Option<String>,
 }
+
+/// Narrow a kind's `recent` log to what `args` asks for (newest last),
+/// noting `total` / `returned` / `truncated` beside it.
+fn filter_recent(kind: &mut Value, args: &DecodesArgs) {
+    let Some(recent) = kind.get_mut("recent").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let total = recent.len();
+    let q = args
+        .query
+        .as_deref()
+        .map(str::to_lowercase)
+        .filter(|q| !q.is_empty());
+    recent.retain(|r| {
+        args.since_ms
+            .is_none_or(|t| r["at_ms"].as_u64().is_some_and(|a| a >= t))
+            && args
+                .since_seq
+                .is_none_or(|s| r["seq"].as_u64().is_some_and(|x| x > s))
+            && q.as_ref()
+                .is_none_or(|q| r["data"].to_string().to_lowercase().contains(q))
+    });
+    let matched = recent.len();
+    let limit = args.limit.unwrap_or(DECODES_DEFAULT_LIMIT);
+    if limit > 0 && matched > limit {
+        recent.drain(..matched - limit);
+    }
+    let returned = recent.len();
+    if let Some(o) = kind.as_object_mut() {
+        o.insert("total".into(), json!(total));
+        o.insert("matched".into(), json!(matched));
+        o.insert("returned".into(), json!(returned));
+        o.insert("truncated".into(), json!(returned < matched));
+    }
+}
+
+/// `listen_foreign` arguments.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct ListenForeignArgs {
+    /// Seconds of the current station to record (default 45, max 120).
+    #[serde(default)]
+    pub secs: Option<f64>,
+    /// Proceed even if it would tear down an active transcription.
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// `transcripts` arguments — the on-disk transcript log.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct TranscriptsArgs {
+    /// `trunk_text` (per-call trunk transcripts, default) or `transcribe`
+    /// (live voice transcripts).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Window start, Unix ms (default: 24 h before `until_ms`).
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    /// Window end, Unix ms (default: now).
+    #[serde(default)]
+    pub until_ms: Option<u64>,
+    /// Case-insensitive text to match in the record (`"veterans"`,
+    /// `"SJFD Dispatch"`, `"engine 34"`).
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Newest N lines (default 200; 0 = all in the window).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Percent-encode a query-string value.
+fn qs(v: &str) -> String {
+    v.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Records kept by `decodes` when no `limit` is given.
+const DECODES_DEFAULT_LIMIT: usize = 100;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AwaitArgs {
@@ -1636,6 +1778,8 @@ impl FerriteServer {
             "rate_hz_hint": rate,
             "center_freq_hz": center,
             "loop_playback": loop_playback,
+            // Play at the file's own rate, like a radio would deliver it.
+            "realtime": true,
         });
         if let Some(sb) = sideband {
             params["sideband"] = json!(sb);
@@ -1813,7 +1957,8 @@ impl FerriteServer {
                 "/api/decode",
                 json!({
                     "preset": args.preset, "snapshot": args.snapshot, "path": args.path,
-                    "freq_hz": args.freq_hz, "speed": args.speed,
+                    "freq_hz": args.freq_hz, "speed": args.speed, "redact": args.redact,
+                    "transcribe": args.transcribe,
                 }),
                 "decode",
                 None,
@@ -1834,6 +1979,7 @@ impl FerriteServer {
                     "preset": args.preset,
                     "antenna": args.antenna, "gain_db": args.gain_db, "agc": args.agc,
                     "station": args.station, "secs": secs, "force": args.force,
+                    "redact": args.redact, "capture_out": args.capture_out, "until": args.until,
                 }),
                 "listen",
                 args.note.as_deref(),
@@ -1847,6 +1993,7 @@ impl FerriteServer {
     pub(crate) async fn trunk_op(&self, args: TrunkArgs) -> Result<Value, McpError> {
         match args.action.as_deref().unwrap_or("status") {
             "status" => self.http.get("/api/trunk").await,
+            "systems" => self.http.get("/api/trunk/systems").await,
             "stop" => {
                 self.http
                     .delete("/api/trunk", "trunk-stop", args.note.as_deref())
@@ -1862,6 +2009,7 @@ impl FerriteServer {
                             "antenna": args.antenna, "gain_db": args.gain_db,
                             "force": args.force,
                             "voice": args.voice, "max_carriers": args.max_carriers,
+                            "site": args.site, "system": args.system,
                         }),
                         "trunk-start",
                         args.note.as_deref(),
@@ -1870,7 +2018,7 @@ impl FerriteServer {
                     .await
             }
             other => Err(McpError::invalid_params(
-                format!("trunk action must be start, status or stop (got {other:?})"),
+                format!("trunk action must be start, status, systems or stop (got {other:?})"),
                 None,
             )),
         }
@@ -2034,14 +2182,57 @@ impl FerriteServer {
     /// The whole store, or one kind (`kinds.<kind>`) when `kind` is set.
     pub(crate) async fn decodes_op(&self, args: DecodesArgs) -> Result<Value, McpError> {
         let snapshot = self.state_op().await?;
-        match args.kind {
-            Some(k) => Ok(snapshot
-                .get("kinds")
-                .and_then(|m| m.get(&k))
-                .cloned()
-                .unwrap_or(Value::Null)),
-            None => Ok(snapshot),
+        let Some(k) = &args.kind else {
+            return Ok(snapshot);
+        };
+        let mut kind = snapshot
+            .get("kinds")
+            .and_then(|m| m.get(k))
+            .cloned()
+            .unwrap_or(Value::Null);
+        filter_recent(&mut kind, &args);
+        Ok(kind)
+    }
+
+    /// Language ID + native transcript of the current station
+    /// (`POST /api/transcribe/foreign`).
+    pub(crate) async fn listen_foreign_op(
+        &self,
+        args: ListenForeignArgs,
+    ) -> Result<Value, McpError> {
+        let secs = args.secs.unwrap_or(45.0).clamp(5.0, 120.0);
+        self.http
+            .post_slow(
+                "/api/transcribe/foreign",
+                json!({"secs": secs, "force": args.force}),
+                "listen-foreign",
+                args.note.as_deref(),
+                Duration::from_secs_f64(secs + 180.0),
+            )
+            .await
+    }
+
+    /// The on-disk transcript log (`GET /api/transcripts`).
+    pub(crate) async fn transcripts_op(&self, args: TranscriptsArgs) -> Result<Value, McpError> {
+        let mut q = vec![format!(
+            "kind={}",
+            qs(args.kind.as_deref().unwrap_or("trunk_text"))
+        )];
+        if let Some(v) = args.since_ms {
+            q.push(format!("since_ms={v}"));
         }
+        if let Some(v) = args.until_ms {
+            q.push(format!("until_ms={v}"));
+        }
+        if let Some(v) = args.query.as_deref().filter(|v| !v.is_empty()) {
+            q.push(format!("query={}", qs(v)));
+        }
+        if let Some(v) = args.limit {
+            q.push(format!("limit={v}"));
+        }
+        self.http
+            .get(&format!("/api/transcripts?{}", q.join("&")))
+            .await
     }
 
     /// Block until `max` records arrive on the event plane for `kind`
@@ -2361,6 +2552,53 @@ impl FerriteServer {
     /// One UI canvas as PNG bytes (`GET /api/ui-views/<pane>`).
     async fn view_png(&self, pane: &str) -> Result<(Vec<u8>, String), McpError> {
         self.http.get_bytes(&format!("/api/ui-views/{pane}")).await
+    }
+
+    /// A decoded picture (`kind=image` record → its PNG).
+    pub(crate) async fn decoded_image_op(
+        &self,
+        args: DecodedImageArgs,
+    ) -> Result<(Value, Vec<u8>, String), McpError> {
+        let kind = self
+            .decodes_op(DecodesArgs {
+                kind: Some("image".into()),
+                limit: Some(0),
+                ..DecodesArgs::default()
+            })
+            .await?;
+        let mut pics: Vec<Value> = kind
+            .get("current")
+            .and_then(Value::as_object)
+            .map(|m| m.values().filter_map(|r| r.get("data").cloned()).collect())
+            .unwrap_or_default();
+        pics.retain(|p| {
+            args.id.as_deref().is_none_or(|id| p["id"] == id)
+                && args.mode.as_deref().is_none_or(|m| p["mode"] == m)
+                && p["path"].is_string()
+        });
+        pics.sort_by_key(|p| {
+            p["id"]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0)
+        });
+        let Some(pic) = pics.pop() else {
+            return Err(McpError::invalid_params(
+                "no decoded picture yet (kind=image has none with a file) — run an image preset (`wefax`) through a chart first",
+                None,
+            ));
+        };
+        let file = pic["path"]
+            .as_str()
+            .and_then(|p| p.rsplit('/').next())
+            .unwrap_or_default()
+            .to_string();
+        let mode = pic["mode"].as_str().unwrap_or("wefax").to_string();
+        let (bytes, mime) = self
+            .http
+            .get_bytes(&format!("/api/images/{mode}/{file}"))
+            .await?;
+        Ok((pic, bytes, mime))
     }
 
     /// `GET /api/presets/<name>` refs + the reference image bytes.
@@ -2872,7 +3110,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Run a decoder preset over recorded IQ instead of the live radio — a kept `snapshot` (from `snapshot` / `inspect`) or a capture `path` (`start_capture_iq` output). Capture once, then try decoder after decoder on the same seconds (dsd-fme, dmr, rtl433-433, pager, packet, adsb, ais, …) without retuning or waiting for the next burst. `freq_hz` picks the channel inside a wideband recording (default its centre). Returns `{decodes:{count, by_kind, records:[{kind, data}]}, health, verdict}` like `listen`. The live receiver keeps running untouched. FT8 / WSPR / fldigi modes are refused — listen to those live."
+        description = "Run a decoder preset over recorded IQ instead of the live radio — a kept `snapshot` (from `snapshot` / `inspect`) or a capture `path` (`start_capture_iq` output). Capture once, then try decoder after decoder on the same seconds (dsd-fme, dmr, rtl433-433, pager, packet, adsb, ais, …) without retuning or waiting for the next burst. `freq_hz` picks the channel inside a wideband recording (default its centre). Returns `{decodes:{count, by_kind, records:[{kind, data}]}, health, verdict}` like `listen`. The live receiver keeps running untouched. FT8 / FT4 / WSPR replay on the recording's own UTC timeline (its sidecar `start_unix_ms`, which `start_capture_iq` stamps), so capture from before a slot boundary to past the next one (≥ 16 s FT8, ≥ 2.5 min WSPR). fldigi modes (cw, rtty, psk31, navtex, …) run in a separate process. `path` may also point into `tests/modes/`."
     )]
     async fn decode(
         &self,
@@ -2882,7 +3120,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Listen at a frequency with a decoder, in one call: loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (give the dial as `freq_hz`, or — for the SSB data modes — the signal's RF centre as `carrier_hz` and the dial is derived from the decoder's `rx_freq_hz`; overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
+        description = "Listen at a frequency with a decoder, in one call: loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (give the dial as `freq_hz`, or — for the SSB data modes — the signal's RF centre as `carrier_hz` and the dial is derived from the decoder's `rx_freq_hz`; overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Proof in one call: `capture_out` records the channel IQ for the whole window (reply's `capture` has path + sidecar), `until` stops early after N decodes — so the decodes returned are exactly what that capture contains. Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
     )]
     async fn listen(
         &self,
@@ -2892,7 +3130,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Trunk following — a radio-owning mode like the spectrum analyzer: the radio takes a full 9.6 MS/s window over a P25 trunked system and its control channel is decoded natively. `action:\"start\"` with `cc_hz` (the control channel) and `center_hz` (the window's LO; voice channels must fall within ±3.8 MHz of it — default 1 MHz below the CC) enters it, using the station profile's antenna / gain for the CC (overrides: `antenna`, `gain_db`); a running receiver needs `force`. `action:\"status\"` (default) returns `{active, cc_hz, center_hz, window_hz, system:{wacn, sysid, nac, rfss, site}, idens:[channel plan], sites:[adjacent / secondary CCs], calls:[in progress: tg, src, freq_hz, slot (Phase II, 0-based), enc, in_window], recent_calls:[ended, with duration_s], talkgroups:[{tg, calls, airtime_s, enc}]}`. `action:\"stop\"` leaves and restores the receiver preset and source. While active, `tune` / `listen` answer 409 RADIO_BUSY unless forced. Voice: every clear grant inside the window is followed (a DDC + dsd-fme helper per carrier, up to `max_carriers`, Phase II slots routed to their calls); its speech plays on the operator's audio and is saved per call — `recent_calls[].path` (WAV, 8 kHz) and `voiced_s`. `voice:false` = metadata only. Encrypted calls are flagged `enc` and never decoded. Live call records also stream on the `trunk` store kind (`await_events(kind=\"trunk\")`)."
+        description = "Trunk following — a radio-owning mode like the spectrum analyzer: the radio takes a full 9.6 MS/s window over a P25 trunked system and its control channel is decoded natively. `action:\"start\"` with `cc_hz` (the control channel) and `center_hz` (the window's LO; voice channels must fall within ±3.8 MHz of it — default 1 MHz below the CC) enters it, using the station profile's antenna / gain for the CC (overrides: `antenna`, `gain_db`); a running receiver needs `force`. `action:\"status\"` (default) returns `{active, cc_hz, center_hz, window_hz, system:{wacn, sysid, nac, rfss, site}, idens:[channel plan], sites:[adjacent / secondary CCs], calls:[in progress: tg, src, freq_hz, slot (Phase II, 0-based), enc, in_window], recent_calls:[ended, with duration_s], talkgroups:[{tg, calls, airtime_s, enc}]}`. `action:\"stop\"` leaves and restores the receiver preset and source. `action:\"systems\"` lists the trunked-system directory (the operator's RadioReference exports): per system `{sid, p25, followable, bound, talkgroups, agencies, sites:[{name, county, lat, lon, control_hz}]}`; `start` with `site` (a site name substring, plus `system` = sid if ambiguous) follows that site — its listed control channels (the follower hunts to the live one) and a window over its voice channels. Talkgroup / site names on records (`tg_name`, `tg_group`, `site_name`) come from the system whose control channel is followed (`status.directory`). Priority: call / end records carry `tier` (0 emergency, 1, 2, 3 = all else) or `lockout:true`; a better tier interrupts the call playing. Transcripts: every recorded clear call is transcribed whole by the daemon (Parakeet, when the sidecar's offline model is provisioned) into the `trunk_text` kind — `decodes(kind=\"trunk_text\")` → `{file, tg, tg_name, tg_group, tier, started_ms, duration_s, text, segments}`, a second or so after each call ends; overlapping calls are transcribed separately. The rules are the follower block's params — `param trunk priority_1=<regex> priority_2=<regex> lockout=<regex> play_tier3=false` (case-insensitive, matched against alpha tag | description | tag | agency; defaults: priority_1 `dispatch`, priority_2 ems/fire/police/sheriff/law/medical/hospital/ambulance/rescue). While active, `tune` / `listen` answer 409 RADIO_BUSY unless forced. Voice: every clear grant inside the window is followed (a DDC + dsd-fme helper per carrier, up to `max_carriers`, Phase II slots routed to their calls); its speech plays on the operator's audio and is saved per call — `recent_calls[].path` (WAV, 8 kHz) and `voiced_s`. `voice:false` = metadata only. Encrypted calls are flagged `enc` and never decoded. Live call records also stream on the `trunk` store kind (`await_events(kind=\"trunk\")`)."
     )]
     async fn trunk(
         &self,
@@ -2922,13 +3160,33 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Structured decoder output from the server-side DecoderStore — the single home for every event-emitting demod (APRS, ADS-B, AIS, FT8, WSPR, pager, transcribe, signals, RDS, …). With `kind` returns that kind as `{recent:[…], current:{…}}`: `recent` is a time-ordered append log (ft8/wspr/pager/transcribe/…); `current` is a keyed table (adsb by icao, aprs by call, ais by mmsi) or the single latest snapshot (signals/rds/rssi). Omit `kind` for the whole store `{seq, kinds:{…}}`. This is the same structured state the advanced UI views paint — captured server-side, so it works headless. Records carry `{seq, epoch, at_ms, key?, data, ctx?}`: `data` is the decoder's JSON (pager/EAS/AIS add parsed fields — address/capcode + message, SAME event + locations, mmsi + position + name — next to the raw `text`), `ctx` is where the radio was listening (`listen_hz`, `lo_hz`, `preset`). Also reads bookkeeping kinds: `jobs` (captures), `activity`, `health`. Driver/decoder warnings live in `status().health.warnings`."
+        description = "Structured decoder output from the server-side DecoderStore — the single home for every event-emitting demod (APRS, ADS-B, AIS, FT8, WSPR, pager, transcribe, signals, RDS, …). With `kind` returns that kind as `{recent:[…], current:{…}, total, matched, returned, truncated}`: `recent` is a time-ordered append log — the newest `limit` (default 100; 0 = all) of those matching `since_ms` / `since_seq` / `query` (case-insensitive text match, e.g. `kind='trunk_text', query='engine 34'`), so long logs like `trunk_text` are read in pages rather than all at once; (ft8/wspr/pager/transcribe/…); `current` is a keyed table (adsb by icao, aprs by call, ais by mmsi) or the single latest snapshot (signals/rds/rssi). Omit `kind` for the whole store `{seq, kinds:{…}}`. This is the same structured state the advanced UI views paint — captured server-side, so it works headless. Records carry `{seq, epoch, at_ms, key?, data, ctx?}`: `data` is the decoder's JSON (pager/EAS/AIS add parsed fields — address/capcode + message, SAME event + locations, mmsi + position + name — next to the raw `text`), `ctx` is where the radio was listening (`listen_hz`, `lo_hz`, `preset`). Also reads bookkeeping kinds: `jobs` (captures), `activity`, `health`. Driver/decoder warnings live in `status().health.warnings`."
     )]
     async fn decodes(
         &self,
         Parameters(args): Parameters<DecodesArgs>,
     ) -> Result<CallToolResult, McpError> {
         ok_json(&self.decodes_op(args).await?)
+    }
+
+    #[tool(
+        description = "What a foreign-language station is saying. Records `secs` (default 45, max 120) of whatever the radio is playing now — tune it first (`listen` / `tune`); nothing is retuned — and runs it through multilingual Whisper: returns `{language (ISO code), language_name, text, segments:[{t0, t1, lang, text}]}` with the text in the station's own language and script. Translate it yourself for the user. Use it when `transcribe` gives English-sounding gibberish on a station that isn't in English (San Jose's AM band has Chinese and Vietnamese stations). Music comes back as [Music] or lyrics."
+    )]
+    async fn listen_foreign(
+        &self,
+        Parameters(args): Parameters<ListenForeignArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        ok_json(&self.listen_foreign_op(args).await?)
+    }
+
+    #[tool(
+        description = "The full on-disk transcript history — every per-call trunk transcript (`kind='trunk_text'`, default) or live voice transcript (`kind='transcribe'`) ever made, not just the store's last 512 that `decodes` holds. A window (`since_ms` / `until_ms`, default the last 24 h), a case-insensitive `query` (`'veterans'`, `'SJFD Dispatch'`, `'engine 34'`), and `limit` (newest N, default 200; 0 = all). Returns `{in_window, matched, returned, truncated, records:[{at_ms, data:{tg, tg_name, tg_group, tier, started_ms, duration_s, text, segments, …}, ctx}]}` oldest first. For a night's summary: query by agency or keyword, or page through with since/until."
+    )]
+    async fn transcripts(
+        &self,
+        Parameters(args): Parameters<TranscriptsArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        ok_json(&self.transcripts_op(args).await?)
     }
 
     #[tool(
@@ -3064,6 +3322,17 @@ impl FerriteServer {
     }
 
     #[tool(
+        description = "A picture an image decoder made — a WEFAX weather chart (the `wefax` preset), later SSTV — returned as an image you can read (isobars, fronts, H/L centres, the title block), with its record: `{id, mode, event (start/phased/progress/end), lines, width, ioc, lpm, slant_ppm, path}`. Newest by default; `id` picks one, `mode` filters. A chart still painting returns what's painted so far. List them with `decodes kind=image`."
+    )]
+    async fn decoded_image(
+        &self,
+        Parameters(args): Parameters<DecodedImageArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let (info, bytes, mime) = self.decoded_image_op(args).await?;
+        ok_json_image(&info, &bytes, &mime)
+    }
+
+    #[tool(
         description = "A preset's reference picture — the sigidwiki waterfall of the signal it decodes (CW dashes, FT8 tone blocks, POCSAG bursts, RTTY's two tones…) — returned as an image (you see it; the operator sees it on this tool's card), with the sigidwiki page URL. Compare against `spectrogram` / `view_snapshot` to identify a signal by eye. Presets without one: 404."
     )]
     async fn reference_image(
@@ -3126,7 +3395,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Start an async IQ capture — both shapes are live tees, so the operator's UI session keeps running. Default (`wideband=false`) tees the post-channelizer cf32 stream (block `chan`, or the preset's only channelizer; on a multi-channel preset without one — `ais` — name it with `block`, e.g. `chan_a` = AIS-1): the narrow slice the demod sees. `wideband=true` tees the raw full-span cf32 straight off the SDR (block `src`, before DC block / channelizer) at the live source rate — 8 bytes × rate per second of disk (16 MB/s at 2 MS/s); the cap is exact in samples. Optional `freq_hz` retunes first (visible to the operator, like a `tune`). `sample_rate_hz`/`bandwidth_hz`/`gain_db` are NOT applied by the wideband tee — change the live source with `set_block_param(block='src', …)` first if you need a different rate. **Returns immediately** with a `job_id`; wait for it with `await_events(kind=\"jobs/<job_id>\", include_retained=true, filter={\"status\":[\"done\",\"failed\",\"interrupted\"]})` — the record carries `output_path` and the sidecar JSON (`sample_rate_hz`, `center_freq_hz`, `samples_written`). Defaults `out` to `/tmp/ferrite-captures/iq-<unix_ms>-<freq>mhz.cf32`. Wideband needs a hardware (SoapySDR) source; against a software/test source it falls back to the old preset-swap recording only with `force:true` + `freq_hz` (session restored afterwards). Start and completion both appear on the operator's AI activity transcript."
+        description = "Start an async IQ capture — both shapes are live tees, so the operator's UI session keeps running. Default (`wideband=false`) tees the post-channelizer cf32 stream (block `chan`, or the preset's only channelizer; on a multi-channel preset without one — `ais` — name it with `block`, e.g. `chan_a` = AIS-1): the narrow slice the demod sees. `wideband=true` tees the raw full-span cf32 straight off the SDR (block `src`, before DC block / channelizer) at the live source rate — 8 bytes × rate per second of disk (16 MB/s at 2 MS/s); the cap is exact in samples. Optional `freq_hz` retunes first (visible to the operator, like a `tune`). `sample_rate_hz`/`bandwidth_hz`/`gain_db` are NOT applied by the wideband tee — change the live source with `set_block_param(block='src', …)` first if you need a different rate. **Returns immediately** with a `job_id`; wait for it with `await_events(kind=\"jobs/<job_id>\", include_retained=true, filter={\"status\":[\"done\",\"failed\",\"interrupted\"]})` — the record carries `output_path` and the sidecar JSON (`sample_rate_hz`, `center_freq_hz`, `samples_written`). Defaults `out` to `/tmp/ferrite-captures/iq-<unix_ms>-<freq>mhz.cf32`. Wideband needs a hardware (SoapySDR) source; against a software/test source it falls back to the old preset-swap recording only with `force:true` + `freq_hz` (session restored afterwards). Start and completion both appear on the operator's AI activity transcript. The finished job also carries `live_decodes` — `{count, by_kind, records}` of what the live decoders emitted during the recording (pager bodies redacted) — so `decode` on the capture can be checked against what was heard live in one step. Its sidecar records `start_unix_ms` and the `capture_source` (antenna, gain)."
     )]
     async fn start_capture_iq(
         &self,
@@ -3204,10 +3473,13 @@ Identify — the Signal Identification Guide (sigidwiki.com, ~600 signals), cach
 - `sigwiki_page` — one entry: description, frequencies, bandwidth, modes, its waterfall picture inline, sample audio on the card.
 
 Decode
-- `decodes` — structured decoder output by kind (ft8, wspr, aprs, adsb, ais, pager, cw, fldigi, rds, transcribe, …); `reset_decodes` after retuning.
+- `decodes` — structured decoder output by kind (ft8, wspr, aprs, adsb, ais, pager, cw, fldigi, rds, transcribe, trunk_text, …), newest 100 by default — page long logs with `limit` / `since_ms` / `query`; `reset_decodes` after retuning.
+- `transcripts` — the on-disk history of every trunk-call (`trunk_text`) and live voice (`transcribe`) transcript, beyond what `decodes` holds: a time window + text `query` ("what happened overnight").
+- `decoded_image` — a picture an image decoder made (WEFAX chart from the `wefax` preset), returned as an image you can read; list them with `decodes kind=image`.
 - `await_events` — block until the next record of a kind lands (event plane; no polling or sleeping); also `jobs/<id>` for captures.
 - `spot_map` — where FT8/FT4/WSPR stations heard are: map card + distance/bearing table.
-- `transcribe` — speech-to-text on a voice preset.
+- `transcribe` — speech-to-text on a voice preset (English).
+- `listen_foreign` — a station that isn't in English: records the current audio, returns its language and transcript in its own script (multilingual Whisper); translate it for the user.
 - `logs` — the daemon's recent log lines (raw decoder text, warnings, errors) by target.
 
 Change the graph

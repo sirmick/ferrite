@@ -41,11 +41,6 @@
 //! LDPC work happens once on the server and the decoded text fans
 //! out via the existing log stream — cheaper for multi-tab UX.
 
-// `web_time` re-exports `std::time` on native and uses the JS clock on
-// wasm32 (where `std::time::SystemTime::now()` panics) — lets the
-// UTC-slot-aligned decoder run browser-side.
-use web_time::{SystemTime, UNIX_EPOCH};
-
 use anyhow::{bail, Result};
 use ferrite_ft8::{Monitor, MonitorConfig, Protocol};
 use serde::Deserialize;
@@ -55,6 +50,7 @@ use crate::block::{
     Placement, PortSpec, PortType, ReconfigureScope, Work,
 };
 use crate::digital_spot::DigitalSpot;
+use crate::slot_clock::SlotClock;
 
 /// Required input sample rate. Hard-pinned by ft8_lib's monitor
 /// sizing — feeding off-rate audio gives garbage waterfall rows.
@@ -113,6 +109,10 @@ pub struct Ft8DemodParams {
     /// Upstream's demo uses 40; lower is faster, higher catches more
     /// weak signals at quadratic cost.
     pub max_candidates: u32,
+    /// Unix ms of the first sample when replaying a recording — slots
+    /// are then cut on the recording's own timeline (see
+    /// [`SlotClock`]). `0` (live) = the wall clock.
+    pub clock_start_unix_ms: f64,
 }
 
 impl Default for Ft8DemodParams {
@@ -122,6 +122,7 @@ impl Default for Ft8DemodParams {
             #[allow(clippy::cast_precision_loss)]
             sample_rate_hz: FT8_INPUT_RATE_HZ as f32,
             max_candidates: 40,
+            clock_start_unix_ms: 0.0,
         }
     }
 }
@@ -148,6 +149,7 @@ pub struct Ft8Demod {
     /// LDPC time over and over on the same waterfall as samples
     /// continue to arrive in the dead zone before the slot rolls.
     decoded_this_slot: bool,
+    clock: SlotClock,
     input_rate_hz: f64,
     /// UTF-8 newline-delimited JSON spots queued for drain on the
     /// `events` output port (same transport as RDS).
@@ -228,6 +230,7 @@ impl Ft8Demod {
             scratch: Vec::new(),
             active_slot: None,
             decoded_this_slot: false,
+            clock: SlotClock::new(params.clock_start_unix_ms),
             input_rate_hz: f64::from(params.sample_rate_hz),
             events_out: Vec::new(),
             level: crate::health::LevelMeter::new(f64::from(params.sample_rate_hz)),
@@ -464,10 +467,7 @@ impl Block for Ft8Demod {
         // We feed the monitor during the active window, drain on slot
         // rollover, and drop samples during the dead zone after the
         // TX window closed.
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let now_ms = self.clock.now_ms(src.len(), self.input_rate_hz);
         let slot_ms = self.params.mode.slot_ms();
         let active_ms = self.params.mode.active_ms();
         let current_slot = now_ms / slot_ms;

@@ -1,0 +1,500 @@
+{
+ "duration_s": 660.0,
+ "error": null,
+ "finished_at": 1794284973169,
+ "job_id": "cap-82",
+ "kind": "iq",
+ "live_decodes": {
+  "by_kind": {
+   "fldigi": 512
+  },
+  "count": 512,
+  "records": [
+   {
+    "at_ms": 1794284541202,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "A"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284541359,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "S"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284541489,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "T"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284541649,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284541769,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "F"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284541896,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "R"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284542057,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "O"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284542205,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "M"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284542334,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284542467,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "T"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284542595,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "H"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284542774,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "E"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284542902,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284543032,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "F"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284543183,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "O"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284543312,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "L"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284543441,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "L"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284543600,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "O"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284543720,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "W"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284543881,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "I"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284544009,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "N"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284544136,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "G"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284544318,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284544446,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "C"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284544575,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "O"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284544699,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "A"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284544828,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "S"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284545014,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "T"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284545143,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284545263,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "G"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284545425,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "U"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284546560,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "A"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284546678,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "R"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284546807,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "D"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284546967,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284548192,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "\n"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284548355,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "S"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284548483,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "E"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284548610,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "C"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284548790,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "T"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284548919,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "O"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284549047,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "R"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284549200,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "S"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284549487,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": ":"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284549737,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284551030,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "\n"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284551159,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "A"
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284551440,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "."
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284551722,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": " "
+    },
+    "kind": "fldigi"
+   },
+   {
+    "at_ms": 1794284551850,
+    "data": {
+     "mode": "navtex",
+     "t": "fldigi",
+     "text": "C"
+    },
+    "kind": "fldigi"
+   }
+  ]
+ },
+ "output_path": "tests/modes/navtex/capture.cf32",
+ "sidecar": {
+  "bytes_written": 42241400,
+  "capture_source": {
+   "params": {
+    "agc": false,
+    "antenna": "Antenna B",
+    "args": "driver=sdrplay,serial=224001D748",
+    "bandwidth_hz": 300000.0,
+    "center_freq_hz": 510900.0,
+    "gain_db": 40.0,
+    "record_max_seconds": 8.0,
+    "record_path": "",
+    "sample_rate_hz": 384000.0,
+    "settings": {
+     "dabnotch_ctrl": "true",
+     "rfnotch_ctrl": "false"
+    }
+   },
+   "type": "SoapySource"
+  },
+  "center_freq_hz": 516500.0,
+  "decim_factor": 48,
+  "format": "cf32",
+  "freq_shift_hz": 5600.0,
+  "input_rate_hz": 384000.0,
+  "sample_rate_hz": 8000.0,
+  "samples_written": 5280175,
+  "source": {
+   "origin": "ferrite-record"
+  },
+  "start_unix_ms": 1794284312667
+ },
+ "started_at": 1794284312667,
+ "status": "done"
+}

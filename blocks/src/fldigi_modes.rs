@@ -55,6 +55,11 @@ pub struct FldigiCore {
     word_mode: bool,
     pending: String,
     idle_samples: usize,
+    /// Input level, samples and decoded characters (as `decodes_cum`),
+    /// plus the tuning the verdict needs to explain garbage copy.
+    health: crate::health::DecodeHealth,
+    rx_freq_hz: f64,
+    afc: bool,
 }
 
 /// Flush a held partial word after this much quiet input (2 s @ 8 kHz).
@@ -77,7 +82,20 @@ impl FldigiCore {
             word_mode: false,
             pending: String::new(),
             idle_samples: 0,
+            health: crate::health::DecodeHealth::new(f64::from(FLDIGI_RATE_HZ)),
+            rx_freq_hz: f64::from(FLDIGI_RX_FREQ_HZ),
+            afc: true,
         })
+    }
+
+    /// What `listen` / `decode` read: level, characters decoded (as
+    /// `decodes_cum`), and the carrier + AFC the modem listens with.
+    pub fn health(&self) -> serde_json::Value {
+        self.health.json(serde_json::json!({
+            "mode": self.label,
+            "rx_freq_hz": self.rx_freq_hz,
+            "afc": self.afc,
+        }))
     }
 
     /// Emit whole words (see the `word_mode` field).
@@ -114,6 +132,11 @@ impl FldigiCore {
     /// (generic passthrough) or one of the three runtime seams
     /// (`afc`, `rtty_reverse`, `rx_freq_hz`).
     pub fn set(&mut self, key: &str, v: f64) {
+        match key {
+            "rx_freq_hz" => self.rx_freq_hz = v,
+            "afc" => self.afc = v != 0.0,
+            _ => {}
+        }
         self.modem.set_param(key, v);
     }
 
@@ -153,6 +176,8 @@ impl FldigiCore {
     /// Standard fldigi knobs every block exposes: AFC + manual RX
     /// carrier (headless AFC sig-search is inert — see the shim).
     pub fn apply_common(&mut self, afc: bool, rx_freq_hz: f32) {
+        self.afc = afc;
+        self.rx_freq_hz = f64::from(rx_freq_hz);
         self.modem.set_param("afc", if afc { 1.0 } else { 0.0 });
         // Always set (0 → fldigi default): the shim's waterfall stub is
         // a process global; carrier must be defined per-modem.
@@ -201,9 +226,11 @@ impl FldigiCore {
             return work;
         }
         work.consumed[0] = src.len();
+        self.health.level.push_real(src);
         self.modem.rx(src);
 
         let raw = self.modem.take_text();
+        self.health.decodes += raw.chars().filter(|c| !c.is_whitespace()).count() as u64;
         let text = self.assemble(&raw, src.len());
         if !text.is_empty() {
             tracing::info!(target: "decoder::fldigi", mode = %self.label, "{}", text);
@@ -401,6 +428,9 @@ macro_rules! fldigi_family {
             }
             fn process(&mut self, io: &mut BlockIo<'_>) -> Result<Work> {
                 Ok(self.core.pump(io))
+            }
+            fn health(&self) -> Option<serde_json::Value> {
+                Some(self.core.health())
             }
             fn apply_live_params(&mut self, delta: &serde_json::Value) -> Result<bool> {
                 // Anything beyond the three runtime seams (a family knob
@@ -658,6 +688,10 @@ impl Block for FldigiAuto {
     fn init(&mut self, ctx: &mut InitCtx<'_>) -> Result<()> {
         self.core.warn_if_off_rate(ctx);
         Ok(())
+    }
+
+    fn health(&self) -> Option<serde_json::Value> {
+        Some(self.core.health())
     }
 
     fn process(&mut self, io: &mut BlockIo<'_>) -> Result<Work> {

@@ -1,0 +1,13 @@
+{
+  "name": "WEFAX — NMC Point Reyes 4346 kHz, Pacific surface analysis (30 s of chart)",
+  "file": "NMC_4346kHz_chart_usb-8k.wav",
+  "kind": "audio",
+  "mode": "wefax",
+  "format": "wav-pcm-s16-mono-audio",
+  "sample_rate_hz": 8000,
+  "center_freq_hz": 4344100,
+  "modulation": "usb",
+  "sigwiki_url": "https://www.sigidwiki.com/wiki/WEFAX",
+  "source": { "origin": "ferrite off-air capture", "recorded": "2026-11-10T03:08:00Z", "antenna": "longwire (C)" },
+  "license": "US Government (NOAA) transmission — public domain"
+}

@@ -69,6 +69,10 @@ mod error;
 #[allow(dead_code)]
 mod app_state;
 
+#[path = "../src/images.rs"]
+#[allow(dead_code)]
+mod images;
+
 #[path = "../src/device.rs"]
 #[allow(dead_code)]
 mod device;
@@ -88,6 +92,16 @@ mod station;
 #[path = "../src/routes.rs"]
 #[allow(dead_code, clippy::unused_async)]
 mod routes;
+
+#[path = "../src/radio_memory.rs"]
+#[allow(dead_code)]
+mod radio_memory;
+#[path = "../src/transcript_log.rs"]
+#[allow(dead_code)]
+mod transcript_log;
+#[path = "../src/trs.rs"]
+#[allow(dead_code)]
+mod trs;
 
 /// A trivial starting preset; the capture swaps in `capture_fm`.
 fn idle_preset() -> FlowgraphDoc {

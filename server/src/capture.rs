@@ -105,6 +105,11 @@ pub struct CaptureJob {
     /// Sidecar JSON the recording block wrote next to `output_path`;
     /// populated on success.
     sidecar: Option<Value>,
+    /// What the live decoders emitted while this recording ran (live
+    /// tees only — the receiver keeps decoding): `{count, by_kind,
+    /// records:[{kind, at_ms, data}]}`. Lets a caller check a replay of
+    /// the capture against what was heard live, in one call.
+    live_decodes: Option<Value>,
 }
 
 // Manual `Serialize` so `status` is a flat string ("running"/"done"/
@@ -118,7 +123,7 @@ impl Serialize for CaptureJob {
             JobStatus::Done => ("done", None),
             JobStatus::Failed { error } => ("failed", Some(error.as_str())),
         };
-        let mut st = s.serialize_struct("CaptureJob", 9)?;
+        let mut st = s.serialize_struct("CaptureJob", 10)?;
         st.serialize_field("job_id", &self.job_id)?;
         st.serialize_field("kind", &self.kind)?;
         st.serialize_field("status", status)?;
@@ -128,6 +133,7 @@ impl Serialize for CaptureJob {
         st.serialize_field("started_at", &self.started_at)?;
         st.serialize_field("finished_at", &self.finished_at)?;
         st.serialize_field("sidecar", &self.sidecar)?;
+        st.serialize_field("live_decodes", &self.live_decodes)?;
         st.end()
     }
 }
@@ -211,6 +217,7 @@ impl CaptureRegistry {
             started_at: now_ms(),
             finished_at: None,
             sidecar: None,
+            live_decodes: None,
         };
         self.upsert(job.clone()).await;
         job
@@ -218,7 +225,13 @@ impl CaptureRegistry {
 
     /// Mark a job `Done`/`Failed`, attach the sidecar, stamp
     /// `finished_at`. Shared tail of every capture task.
-    async fn finish(&self, job_id: &str, result: Result<(), String>, sidecar: Option<Value>) {
+    async fn finish(
+        &self,
+        job_id: &str,
+        result: Result<(), String>,
+        sidecar: Option<Value>,
+        live_decodes: Option<Value>,
+    ) {
         let status = match &result {
             Ok(()) => JobStatus::Done,
             Err(e) => JobStatus::Failed { error: e.clone() },
@@ -231,6 +244,7 @@ impl CaptureRegistry {
             j.status = status;
             j.finished_at = Some(now_ms());
             j.sidecar = sidecar;
+            j.live_decodes = live_decodes;
             // Close the loop on the operator's AI transcript. The
             // middleware already logged the *start* (`capture-fft: …`)
             // under `ai::activity`; without this line the UI never
@@ -321,7 +335,7 @@ pub struct CaptureIqReq {
     pub block: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct CaptureAudioReq {
     /// Optional. Omitted = record the live session as-is (no retune);
     /// given = retune to it first. Required only when the graph has no
@@ -384,6 +398,50 @@ pub(crate) async fn read_sidecar(out_path: &Path) -> Option<Value> {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok(),
         Err(_) => None,
     }
+}
+
+/// Records the live decoders emitted in `[from_ms, to_ms]`, shaped like
+/// `decode`'s reply (first 50 per kind) so the two compare directly.
+fn live_decodes_json(state: &AppState, from_ms: u64, to_ms: u64) -> Value {
+    let recs = state.decoder_store().decodes_between(from_ms, to_ms);
+    let mut by_kind = serde_json::Map::new();
+    let mut records = Vec::new();
+    for (k, r) in &recs {
+        let n = by_kind.get(k).and_then(Value::as_u64).unwrap_or(0);
+        by_kind.insert(k.clone(), json!(n + 1));
+        if n < 50 {
+            records.push(json!({ "kind": k, "at_ms": r.at_ms, "data": r.data }));
+        }
+    }
+    // A capture job record is stored and published — never with private
+    // message bodies in it.
+    crate::decoder_store::redact_records(&mut records, true);
+    json!({ "count": recs.len(), "by_kind": by_kind, "records": records })
+}
+
+/// Fold what the recording block can't know into its sidecar on disk:
+/// `start_unix_ms` (when samples began — slot decoders like FT8 / WSPR
+/// replay against it) and the `source` that produced them (driver,
+/// antenna, gain, settings), so a capture documents its own conditions.
+/// Returns the merged sidecar; best-effort like [`read_sidecar`].
+pub(crate) async fn stamp_sidecar(
+    out_path: &Path,
+    start_ms: u128,
+    source: &SourceConfig,
+) -> Option<Value> {
+    let mut side = read_sidecar(out_path).await?;
+    let obj = side.as_object_mut()?;
+    obj.insert("start_unix_ms".into(), json!(start_ms));
+    obj.insert(
+        "capture_source".into(),
+        json!({ "type": source.type_name, "params": source.params }),
+    );
+    if let Ok(text) = serde_json::to_string_pretty(&side) {
+        if let Err(e) = tokio::fs::write(sidecar_path_for(out_path), text).await {
+            tracing::warn!(path = %out_path.display(), error = %e, "capture: stamping sidecar failed");
+        }
+    }
+    Some(side)
 }
 
 /// Build the source config for a preset-swap capture by **reusing the
@@ -451,6 +509,7 @@ async fn run_live_capture(
     out_path: PathBuf,
 ) {
     let path_str = out_path.display().to_string();
+    let mut started = now_ms();
     let result: Result<(), String> = async {
         if let (Some(_), Some(mode)) = (freq_hz, state.mode_active().await) {
             return Err(format!(
@@ -481,6 +540,7 @@ async fn run_live_capture(
                 .map_err(|e| format!("auto-start pipeline: {e:#}"))?;
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
+        started = now_ms();
         state
             .apply_block_params(
                 &block,
@@ -496,12 +556,22 @@ async fn run_live_capture(
         Ok(())
     }
     .await;
-    let sidecar = if result.is_ok() {
-        read_sidecar(&out_path).await
+    let (sidecar, live) = if result.is_ok() {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        // + 1 s: a record is folded after its decoder finished the burst,
+        // so a burst at the very end of the recording lands just past it.
+        let end = started as u64 + (duration_s * 1e3) as u64 + 1_000;
+        (
+            stamp_sidecar(&out_path, started, &state.get_source().await).await,
+            Some(live_decodes_json(&state, started as u64, end)),
+        )
     } else {
-        None
+        (None, None)
     };
-    state.captures().finish(&job_id, result, sidecar).await;
+    state
+        .captures()
+        .finish(&job_id, result, sidecar, live)
+        .await;
 }
 
 /// Preset-swap (`Audio`, wideband `Iq`): load a recording preset, apply
@@ -530,6 +600,8 @@ async fn run_preset_capture(
     let prev_doc = state.get_flowgraph().await;
     let prev_source = state.get_source().await;
     let was_running = state.status().await == crate::app_state::PipelineStatus::Running;
+    let mut started = now_ms();
+    let record_source = cap_source.clone();
 
     let result: Result<(), String> = async {
         state
@@ -544,6 +616,7 @@ async fn run_preset_capture(
             .apply_block_params(&block_id, block_patch)
             .await
             .map_err(|e| format!("patch `{block_id}`: {e:#}"))?;
+        started = now_ms();
         state
             .start()
             .await
@@ -579,12 +652,15 @@ async fn run_preset_capture(
         tracing::warn!(target: "ai::activity", job_id = %job_id, "capture session restore failed: {e}");
     }
     let sidecar = if result.is_ok() {
-        read_sidecar(&out_path).await
+        stamp_sidecar(&out_path, started, &record_source).await
     } else {
         None
     };
     let _ = kind; // kind is carried for symmetry / future per-kind sidecar hints
-    state.captures().finish(&job_id, result, sidecar).await;
+    state
+        .captures()
+        .finish(&job_id, result, sidecar, None)
+        .await;
 }
 
 // ─── orchestration entry points (called by routes) ──────────────────────
@@ -882,7 +958,10 @@ impl AppState {
     /// The channelizer a narrowband IQ capture tees: `requested` when it
     /// names one in the running preset, else `chan` / the only one. A
     /// multi-channel preset without `chan` (`ais`) must say which.
-    async fn iq_tee_block(&self, requested: Option<&str>) -> Result<String, CaptureError> {
+    pub(crate) async fn iq_tee_block(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<String, CaptureError> {
         let doc = self.get_flowgraph().await;
         let group = crate::source_policy::ChanGroup::from_doc(&doc).ok_or_else(|| {
             CaptureError::Invalid(

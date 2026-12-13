@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ferrite": {
+      "command": "./target/release/ferrite-ctl",
+      "args": ["mcp"],
+      "env": { "FERRITE_CTL_CONNECT": "http://127.0.0.1:12001" }
+    }
+  }
+}

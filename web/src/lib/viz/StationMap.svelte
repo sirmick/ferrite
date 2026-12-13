@@ -27,8 +27,10 @@
     lat: number;
     lon: number;
     /** Visual treatment. `home`/`station` → circle (FT8/WSPR);
-     *  `aircraft` → heading-rotated triangle (ADS-B). */
-    kind?: 'home' | 'station' | 'aircraft';
+     *  `aircraft` → heading-rotated triangle (ADS-B); `heardof` → hollow
+     *  amber ring (a station only known as the other end of a QSO —
+     *  placed approximately). */
+    kind?: 'home' | 'station' | 'aircraft' | 'heardof';
     /** Track in degrees, only used for `kind: 'aircraft'`. */
     heading?: number;
   }
@@ -36,6 +38,11 @@
     id: string;
     from: [number, number]; // [lon, lat]
     to: [number, number];
+    /** Line style: `path` (default) thin blue — QTH → a station heard;
+     *  `qso` green — two heard stations working each other;
+     *  `qso-unheard` dashed amber — a heard station → a partner we
+     *  didn't hear. */
+    kind?: 'path' | 'qso' | 'qso-unheard';
   }
   /** A per-id position history polyline (ADS-B aircraft trails). */
   export interface MapTrail {
@@ -253,10 +260,25 @@
         id: 'links',
         type: 'line',
         source: 'links',
+        filter: ['!=', ['get', 'kind'], 'qso-unheard'],
         paint: {
-          'line-color': '#3b82f6',
-          'line-opacity': 0.5,
-          'line-width': 1,
+          'line-color': ['match', ['get', 'kind'], 'qso', '#34d399', '#3b82f6'],
+          'line-opacity': ['match', ['get', 'kind'], 'qso', 0.85, 0.4],
+          'line-width': ['match', ['get', 'kind'], 'qso', 1.5, 1],
+        },
+      },
+      {
+        // Dash patterns can't be data-driven: QSOs with a partner we
+        // didn't hear get their own layer.
+        id: 'links-unheard',
+        type: 'line',
+        source: 'links',
+        filter: ['==', ['get', 'kind'], 'qso-unheard'],
+        paint: {
+          'line-color': '#fbbf24',
+          'line-opacity': 0.8,
+          'line-width': 1.2,
+          'line-dasharray': [2, 2],
         },
       },
       {
@@ -284,6 +306,8 @@
             'case',
             ['==', ['get', 'kind'], 'home'],
             6,
+            ['==', ['get', 'kind'], 'heardof'],
+            3.5,
             ['boolean', ['feature-state', 'selected'], false],
             6,
             4,
@@ -294,10 +318,12 @@
             '#f59e0b',
             ['boolean', ['feature-state', 'selected'], false],
             '#f8fafc',
+            ['==', ['get', 'kind'], 'heardof'],
+            'rgba(0,0,0,0)',
             '#38bdf8',
           ],
-          'circle-stroke-color': '#0a0e14',
-          'circle-stroke-width': 1,
+          'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'heardof'], '#fbbf24', '#0a0e14'],
+          'circle-stroke-width': ['case', ['==', ['get', 'kind'], 'heardof'], 1.5, 1],
         },
       },
       {
@@ -313,7 +339,7 @@
           'text-allow-overlap': false,
         },
         paint: {
-          'text-color': '#cbd5e1',
+          'text-color': ['case', ['==', ['get', 'kind'], 'heardof'], '#fcd34d', '#cbd5e1'],
           'text-halo-color': '#0a0e14',
           'text-halo-width': 1.2,
         },
@@ -352,7 +378,13 @@
       const x = A * Math.cos(lat1) * Math.cos(lon1) + B * Math.cos(lat2) * Math.cos(lon2);
       const y = A * Math.cos(lat1) * Math.sin(lon1) + B * Math.cos(lat2) * Math.sin(lon2);
       const z = A * Math.sin(lat1) + B * Math.sin(lat2);
-      out.push([Math.atan2(y, x) * d2, Math.atan2(z, Math.sqrt(x * x + y * y)) * d2]);
+      let lon = Math.atan2(y, x) * d2;
+      // Keep the line continuous across the antimeridian (a US↔Japan
+      // path would otherwise jump +180 → −180 and be drawn back across
+      // the whole map); MapLibre draws |lon| > 180 into the next copy.
+      const prev = out.at(-1)?.[0];
+      if (prev !== undefined) lon += 360 * Math.round((prev - lon) / 360);
+      out.push([lon, Math.atan2(z, Math.sqrt(x * x + y * y)) * d2]);
     }
     return out;
   }
@@ -394,7 +426,7 @@
         type: 'Feature',
         id: l.id,
         geometry: { type: 'LineString', coordinates: greatCircle(l.from, l.to) },
-        properties: {},
+        properties: { kind: l.kind ?? 'path' },
       })),
     };
   }

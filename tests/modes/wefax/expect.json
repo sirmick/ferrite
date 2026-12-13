@@ -1,0 +1,22 @@
+{
+  "fixture": "fixture.wav",
+  "preset": "wefax",
+  "field_min": [
+    {
+      "kind": "image",
+      "field": "lines",
+      "min": 1000
+    }
+  ],
+  "field_values": [
+    {
+      "kind": "image",
+      "field": "event",
+      "values": [
+        "start",
+        "phased",
+        "end"
+      ]
+    }
+  ]
+}
