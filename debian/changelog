@@ -1,3 +1,9 @@
+ferrite (0.11.0) unstable; urgency=medium
+
+  * Add AI panel provider selection, transcript history and receiver UI updates.
+
+ -- Michael <sirmick@gmail.com>  Sun, 13 Dec 2026 03:01:12 +0000
+
 ferrite (0.9.0) unstable; urgency=medium
 
   * Pre-release version bump. Reflects working ferrited daemon, multi-arch
