@@ -121,3 +121,6 @@ tests/modes/wefax/hunt.log
 # redistribute) — server/src/trs.rs reads them from here when there is
 # no state dir (normally <state-dir>/trs).
 /trs/
+
+# Rendered demo videos / narration (tools/screenshot intro) — large binaries.
+/media/
