@@ -27,4 +27,4 @@ path = "src/bin/analyze_ais_wav.rs"
 
 [build-dependencies]
 cc      = "1.0"
-bindgen = "0.70"
+bindgen = "0.72"

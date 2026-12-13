@@ -60,6 +60,12 @@ fn main() {
             .flag("/usr/include/wasm32-wasi");
     }
 
+    // The MinGW linker keeps the matrix references in the filter objects.
+    if target.ends_with("windows-gnu") {
+        for file in ["matrix.c", "matrixf.c", "matrixcf.c"] {
+            build.file(vendor.join("src/matrix/src").join(file));
+        }
+    }
     for src in liquid_sources(&vendor) {
         build.file(src);
     }

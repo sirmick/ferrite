@@ -102,6 +102,7 @@ What did your antenna pick up? Include the UTC window, broad region, antenna, fr
 - [04 — Flowgraph JSON schema](docs/04-flowgraphs.md)
 - [05 — Testing strategy](docs/05-testing.md)
 - [06 — Build & dev setup](docs/06-build.md)
+- [Windows x64 developer build and fixture checks](docs/windows.md)
 - [07 — Deployment](docs/07-deploy.md)
 - [08 — Roadmap](docs/08-roadmap.md)
 - [09 — Decision log](docs/09-decisions.md)

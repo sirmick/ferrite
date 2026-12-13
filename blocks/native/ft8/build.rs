@@ -33,6 +33,11 @@ fn main() {
         .include(&shim)
         .warnings(false);
 
+    if target.ends_with("windows-gnu") {
+        build.flag("-include").flag("ferrite_mingw.h");
+        println!("cargo:rerun-if-changed=shim/ferrite_mingw.h");
+    }
+
     if target.starts_with("wasm32") {
         // Same recipe as multimon-ng / liquid-dsp wasm paths: clang
         // pointing at `wasm32-unknown-unknown`, drop the host's

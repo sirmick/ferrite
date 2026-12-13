@@ -404,7 +404,9 @@ cw::cw() : modem()
 
 	cal_wpm = 20;
 
+#ifndef FERRITE_DECODER_ONLY
 	start_cwio_thread();
+#endif /* FERRITE_DECODER_ONLY */
 
 #if USE_LIBGPIOD
 	cw_gpio_num = GPIO_COMMON_UNKNOWN;
@@ -1418,6 +1420,7 @@ void cw::toggleWPM()
 Cserial CW_KEYLINE_serial;
 bool CW_KEYLINE_isopen = false;
 
+#ifndef FERRITE_DECODER_ONLY
 int open_CW_KEYLINE()
 {
 	CW_KEYLINE_serial.Device(progdefaults.CW_KEYLINE_serial_port_name);
@@ -1456,6 +1459,7 @@ flowcontrol: %c\n",
 	CW_KEYLINE_isopen = true;
 	return 1;
 }
+#endif /* FERRITE_DECODER_ONLY */
 
 void close_CW_KEYLINE()
 {

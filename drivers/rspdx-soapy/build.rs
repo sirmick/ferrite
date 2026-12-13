@@ -10,6 +10,7 @@ use std::path::PathBuf;
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let mut candidates: Vec<PathBuf> = std::env::var_os("SOAPYSDR_PREFIX")
+        .or_else(|| std::env::var_os("SOAPY_SDR_ROOT"))
         .map(PathBuf::from)
         .into_iter()
         .collect();
@@ -41,7 +42,9 @@ fn main() {
     println!("cargo:rustc-link-lib=static:+whole-archive=rspdx_soapy_shim");
     for lib in ["lib", "lib64", "lib/x86_64-linux-gnu"] {
         let d = prefix.join(lib);
-        if d.join("libSoapySDR.so").exists() {
+        if d.join("libSoapySDR.dll.a").exists() {
+            println!("cargo:rustc-link-search=native={}", d.display());
+        } else if d.join("libSoapySDR.so").exists() {
             println!("cargo:rustc-link-search=native={}", d.display());
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", d.display());
         }

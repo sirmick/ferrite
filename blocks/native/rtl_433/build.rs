@@ -26,6 +26,9 @@ fn main() {
     // --- 1. Compile the C library (vendor sources + shim) -----------------
 
     let mut build = cc::Build::new();
+    // COFF resolves references even in unused functions. Exclude upstream
+    // radio and desktop entry points whose dependencies we do not ship.
+    build.define("FERRITE_DECODER_ONLY", None);
     // shim/ first so our minimal `mongoose.h` (and any future overrides)
     // win against the vendor copy.
     build

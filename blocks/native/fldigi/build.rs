@@ -56,6 +56,9 @@ fn main() {
     }
 
     let mut build = cc::Build::new();
+    // COFF resolves references even in unused functions. Exclude upstream
+    // radio and desktop entry points whose dependencies we do not ship.
+    build.define("FERRITE_DECODER_ONLY", None);
     build
         .cpp(true)
         .std("c++17")
@@ -70,6 +73,12 @@ fn main() {
         // bridge supports full EH, and the native link has no reason to
         // forbid it. Keep them enabled.
         .flag_if_supported("-Wno-deprecated");
+    if target.ends_with("windows-gnu") {
+        build
+            .define("_USE_MATH_DEFINES", None)
+            .flag("-include")
+            .flag("compat/mingw.h");
+    }
     for inc in vendor_include_dirs(&vendor) {
         build.include(inc);
     }
@@ -113,6 +122,9 @@ fn main() {
     }
 
     build.compile("ferrite_fldigi");
+    if target.ends_with("windows-gnu") {
+        println!("cargo:rustc-link-lib=winmm");
+    }
 }
 
 /// Every immediate subdir of `vendor/` is an include root (fldigi uses

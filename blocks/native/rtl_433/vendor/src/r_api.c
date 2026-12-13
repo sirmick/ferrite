@@ -97,6 +97,7 @@ char const *version_string(void)
 
 /* helper */
 
+#ifndef FERRITE_DECODER_ONLY
 struct mg_mgr *get_mgr(r_cfg_t *cfg)
 {
     if (!cfg->mgr) {
@@ -143,6 +144,7 @@ void set_gain_str(struct r_cfg *cfg, char const *gain_str)
     }
     sdr_set_tuner_gain(cfg->dev, gain_str, 0);
 }
+#endif /* FERRITE_DECODER_ONLY */
 
 /* general */
 
@@ -210,6 +212,7 @@ r_cfg_t *r_create_cfg(void)
     return cfg;
 }
 
+#ifndef FERRITE_DECODER_ONLY
 void r_free_cfg(r_cfg_t *cfg)
 {
     if (cfg->dev) {
@@ -259,6 +262,7 @@ void r_free_cfg(r_cfg_t *cfg)
 
     //free(cfg);
 }
+#endif /* FERRITE_DECODER_ONLY */
 
 /* device decoder protocols */
 
@@ -967,6 +971,7 @@ void flush_report_data(r_cfg_t *cfg)
     }
 }
 
+#ifndef FERRITE_DECODER_ONLY
 /* setup */
 
 static int lvlarg_param(char **param, int default_verb)
@@ -1257,3 +1262,4 @@ void add_data_tag(struct r_cfg *cfg, char *param)
 {
     list_push(&cfg->data_tags, data_tag_create(param, get_mgr(cfg)));
 }
+#endif /* FERRITE_DECODER_ONLY */

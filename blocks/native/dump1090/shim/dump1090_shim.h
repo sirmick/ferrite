@@ -30,6 +30,9 @@
  * (Fedora 40+) promotes -Wimplicit-function-declaration to a hard
  * error. Pull <time.h> in here so the vendor source compiles unmodified. */
 #include <time.h>
+#ifdef __MINGW32__
+#include <pthread.h> /* MinGW does not pull pthread types in via sys/types.h. */
+#endif
 
 /* --- Type stubs for excised headers ----------------------------------
  *

@@ -40,6 +40,7 @@
 #include "re.h"
 #include "strutil.h"
 
+#ifndef FERRITE_DECODER_ONLY
 std::vector<std::string> split(const char* re_str, const char* str, unsigned max_split)
 {
 	std::vector<std::string> v;
@@ -69,6 +70,7 @@ std::vector<std::string> split(const char* re_str, const char* str, unsigned max
 		v.push_back(s);
 	return v;
 }
+#endif /* FERRITE_DECODER_ONLY */
 
 /// Builds a string out of a printf-style formatted vararg list.
 std::string strformat( const char * fmt, ... )

@@ -78,7 +78,7 @@ fn main() {
     // Link order matters: whisper → ggml → ggml-cpu/base. The static
     // libs present vary by whisper.cpp version, so link whatever exists.
     for lib in detect_libs(&dst.join("build")) {
-        println!("cargo:rustc-link-lib=static={lib}");
+        println!("cargo:rustc-link-lib=static:+verbatim={lib}");
     }
     // whisper.cpp is C++ — pull in the standard library.
     link_cpp_stdlib(&target);
@@ -94,16 +94,18 @@ fn main() {
         .compile("ferrite_whisper_glue");
 }
 
-/// Every dir under `build` that holds a `lib*.a`, deduped.
+// ggml removes the lib prefix from its archives on Windows. Keep the
+// exact filenames for rustc instead of relying on Unix linker conventions.
+fn archives(build: &Path) -> impl Iterator<Item = PathBuf> {
+    walk(build).into_iter().filter(|p| {
+        p.file_name()
+            .and_then(|f| f.to_str())
+            .is_some_and(|f| (f.starts_with("lib") || f.starts_with("ggml")) && f.ends_with(".a"))
+    })
+}
+
 fn find_lib_dirs(build: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = walk(build)
-        .into_iter()
-        .filter(|p| {
-            p.extension().and_then(|e| e.to_str()) == Some("a")
-                && p.file_name()
-                    .and_then(|f| f.to_str())
-                    .is_some_and(|f| f.starts_with("lib"))
-        })
+    let mut dirs: Vec<_> = archives(build)
         .filter_map(|p| p.parent().map(Path::to_path_buf))
         .collect();
     dirs.sort();
@@ -111,30 +113,22 @@ fn find_lib_dirs(build: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Static lib basenames (no `lib` prefix / `.a` suffix) found under
-/// `build`, ordered whisper-first so the static link resolves.
 fn detect_libs(build: &Path) -> Vec<String> {
-    let mut libs: Vec<String> = walk(build)
-        .into_iter()
-        .filter_map(|p| {
-            let f = p.file_name()?.to_str()?;
-            (f.starts_with("lib") && f.ends_with(".a")).then(|| {
-                f.trim_start_matches("lib")
-                    .trim_end_matches(".a")
-                    .to_string()
-            })
-        })
+    let mut libs: Vec<_> = archives(build)
+        .filter_map(|p| Some(p.file_name()?.to_str()?.to_owned()))
         .collect();
     libs.sort();
     libs.dedup();
     // Dependents before dependencies for static linking.
-    libs.sort_by_key(|l| match l.as_str() {
-        "whisper" => 0,
-        "ggml" => 1,
-        "ggml-cpu" => 2,
-        "ggml-base" => 3,
-        _ => 4,
-    });
+    libs.sort_by_key(
+        |l| match l.trim_start_matches("lib").trim_end_matches(".a") {
+            "whisper" => 0,
+            "ggml" => 1,
+            "ggml-cpu" => 2,
+            "ggml-base" => 3,
+            _ => 4,
+        },
+    );
     libs
 }
 
