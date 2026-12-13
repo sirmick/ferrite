@@ -2,7 +2,7 @@
 
 **Tune a software-defined radio from your browser.** Watch the waterfall, listen to a broadcast, transcribe speech locally or decode digital signals. Connect an AI assistant over MCP to operate the same receiver and inspect the results.
 
-[Try a recording](#decode-a-recording) · [Connect a radio](#listen-live) · [Read the sweeps](docs/field-notes.md) · [Decoder coverage](docs/reference.md#modes--test-maturity)
+[Try a recording](#decode-a-recording) · [Connect a radio](#listen-live) · [Listening ledger](analysis/README.md) · [Ranked fixes](analysis/README.md#ranked-fixes) · [Decoder coverage](docs/reference.md#modes--test-maturity)
 
 ![Ferrite tuned to 106.5 MHz in San Jose with the AI panel showing three FM station IDs](docs/images/field/fm.png)
 
@@ -12,6 +12,7 @@
 
 | Start with | Look for | Example from San Jose |
 |---|---|---|
+| CW (Morse) | Contest exchanges and beacon IDs | [Three recordings and decoded text](analysis/hf-hunt-2026-12-13/README.md) |
 | FM broadcast | Station IDs and changing RadioText | [Three stations on a discone](docs/field-notes.md#three-fm-stations) |
 | Weather radio | Live speech transcription | [Wind speeds from 162.400 MHz](docs/field-notes.md#weather-radio) |
 | FT8 and FT4 | Timed messages, signal reports and grid squares | [20 m and 40 m side by side](docs/field-notes.md#two-amateur-bands) |
@@ -87,7 +88,11 @@ Explorer can retune the shared receiver. Chat provides a tool-free conversation.
 **Network access**
 The development script exposes the UI and receiver API on all interfaces. Keep these services on a trusted network. The standalone command above binds HTTP to loopback.
 
-## Share a listening report
+## Listening ledger
+
+[Browse all sessions](analysis/README.md) · [See open bugs and friction](analysis/README.md#ranked-fixes) · [Add a session](analysis/README.md#add-a-session)
+
+### Share a listening report
 
 What did your antenna pick up? Include the UTC window, broad region, antenna, frequency, preset, gain and what the decoder actually returned. A failed lock with settings is useful too. Remove device serials, precise locations and private traffic. See [Contributing](CONTRIBUTING.md).
 
