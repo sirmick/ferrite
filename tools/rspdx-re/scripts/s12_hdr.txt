@@ -1,0 +1,16 @@
+pre fs 2000000
+pre freq 1000000
+pre lna 0
+pre gr 40
+pre dc 0
+pre iq 0
+init
+sleep 400
+dump captures/s12_nohdr.iq 400000
+hdr 1
+sleep 400
+dump captures/s12_hdr.iq 400000
+freq 1200000
+sleep 400
+dump captures/s12_hdr_1200.iq 400000
+uninit

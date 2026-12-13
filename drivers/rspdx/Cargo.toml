@@ -1,0 +1,17 @@
+[package]
+name         = "rspdx"
+version      = "0.1.0"
+description  = "Open-source userspace driver for the SDRplay RSPdx (MSi2500 + MSi001), built on nusb"
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+authors.workspace      = true
+
+[dependencies]
+nusb = "0.2.9"
+thiserror = "2"
+log = "0.4"
+
+[lints]
+workspace = true

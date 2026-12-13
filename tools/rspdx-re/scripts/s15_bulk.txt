@@ -1,0 +1,14 @@
+pre fs 2000000
+pre freq 100300000
+pre lna 0
+pre gr 40
+pre dc 0
+pre iq 0
+pre bulk 1
+init
+sleep 400
+dump captures/s15_2000000.iq 400000
+fs 8000000
+sleep 400
+dump captures/s15_8000000.iq 800000
+uninit
