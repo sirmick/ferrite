@@ -126,6 +126,8 @@ pub struct StepAcc {
     pub center_hz: Option<f64>,
     pub f_lo_hz: f64,
     pub bin_hz: f64,
+    /// Relative max-hold uses the floor measured in the same pass.
+    peak_over_floor: Vec<f32>,
     pub max: Vec<f32>,
     pub sum_lin: Vec<f64>,
     pub on: Vec<u32>,
@@ -139,6 +141,7 @@ impl StepAcc {
             f_lo_hz,
             bin_hz,
             max: vec![f32::NEG_INFINITY; n],
+            peak_over_floor: vec![f32::NEG_INFINITY; n],
             sum_lin: vec![0.0; n],
             on: vec![0; n],
             passes: 0,
@@ -154,7 +157,9 @@ impl StepAcc {
             }
             self.max[k] = self.max[k].max(v);
             self.sum_lin[k] += 10f64.powf(f64::from(v) / 10.0);
-            if v >= floor + threshold_db {
+            let excess = v - floor;
+            self.peak_over_floor[k] = self.peak_over_floor[k].max(excess);
+            if excess >= threshold_db {
                 self.on[k] += 1;
             }
         }
@@ -195,6 +200,7 @@ pub fn summarize(
         step: usize,
         f: f64,
         max: f32,
+        excess: f32,
         avg: f32,
         on: u32,
         floor: f32,
@@ -208,6 +214,7 @@ pub fn summarize(
                 step,
                 f: s.f_lo_hz + k as f64 * s.bin_hz,
                 max: s.max[k],
+                excess: s.peak_over_floor[k],
                 avg: s.avg_db(k),
                 on: s.on[k],
                 floor,
@@ -216,7 +223,7 @@ pub fn summarize(
         }
     }
     let bin_hz = steps.first().map_or(0.0, |s| s.bin_hz);
-    let hot = |b: &Bin| b.max.is_finite() && b.max - b.floor >= threshold_db;
+    let hot = |b: &Bin| b.on > 0 && b.excess >= threshold_db;
     // Clusters of hot bins. A modulated signal's max-hold at a fine RBW
     // is spiky (broadcast FM drops below threshold between sidebands; HD
     // Radio sidebands sit just outside the analog carrier), so bridge
@@ -246,13 +253,13 @@ pub fn summarize(
         .iter()
         .map(|&(a, b)| {
             let k = (a..=b)
-                .max_by(|&x, &y| bins[x].max.total_cmp(&bins[y].max))
+                .max_by(|&x, &y| bins[x].excess.total_cmp(&bins[y].excess))
                 .unwrap_or(a);
             let top = bins[k].max;
             // Parabolic interpolation on the max-hold for a sub-bin centre.
             let mut f = bins[k].f;
-            if k > 0 && k + 1 < bins.len() {
-                let (l, c, r) = (bins[k - 1].max, top, bins[k + 1].max);
+            if k > 0 && k + 1 < bins.len() && bins[k - 1].step == bins[k + 1].step {
+                let (l, c, r) = (bins[k - 1].excess, bins[k].excess, bins[k + 1].excess);
                 let den = l - 2.0 * c + r;
                 if l.is_finite() && r.is_finite() && den.abs() > 1e-6 {
                     let d = (0.5 * (l - r) / den).clamp(-0.5, 0.5);
@@ -268,7 +275,7 @@ pub fn summarize(
                 center_hz: steps[bins[k].step].center_hz,
                 possible_artifact: None,
                 level_dbfs: round1(top),
-                peak_db: round1(top - bins[k].floor),
+                peak_db: round1(bins[k].excess),
                 avg_db: round1(bins[k].avg - bins[k].floor),
                 width_hz: ((hi - lo + 1) as f64 * bin_hz).round(),
                 duty: (duty * 100.0).round() / 100.0,
@@ -879,6 +886,26 @@ mod tests {
         assert!(f.iter().any(|x| (x - 101.25e6).abs() < 1_000.0));
         assert!(s.floor_range_dbfs[1] - s.floor_range_dbfs[0] > 10.0);
         assert_eq!(s.profile.len(), 20);
+    }
+
+    #[test]
+    fn floor_jump_cannot_create_a_peak_or_hide_a_quiet_pass_signal() {
+        // A single loud pass raises the raw maximum more than 10 dB above
+        // the average floor. Only the first quiet pass has a real carrier.
+        let mut a = StepAcc::new(0., 1000., 200);
+        for i in 0..16 {
+            let mut row = vec![if i == 15 { -60. } else { -110. }; 200];
+            if i == 0 {
+                row[100] = -83.;
+            }
+            a.fold(&row, 10.);
+        }
+        let s = summarize(&[a], [0., 200_000.], 10., 20, 0);
+        assert_eq!(s.total_peaks, 1);
+        let p = &s.peaks[0];
+        assert_eq!(p.width_hz, 1000.);
+        assert_eq!(p.peak_db, 27.);
+        assert_eq!(p.duty, 0.06);
     }
 
     #[test]

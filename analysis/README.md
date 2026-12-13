@@ -8,6 +8,7 @@ Newest first by UTC start. The reports below cover live reception in the San Jos
 
 | Start (UTC) | Report | Highlights | Evidence |
 |---|---|---|---|
+| 2026-12-13 20:58 | [Discovery worker](2026-12-13-2058-discovery/README.md) | Six-band occupancy and parallel decoder trials | [First round](2026-12-13-2058-discovery/README.md#what-the-receiver-measured) |
 | 2026-12-13 19:54 | [Mode hunt](2026-12-13-1954-mode-hunt/README.md) | USB, LSB and DMR on air, plus 12 decoder checks | [Spectra](2026-12-13-1954-mode-hunt/signals.png) · [Replay](../scripts/prove-receivers.py) |
 | 2026-12-13 19:05 | [Trunk voice and sweep checks](2026-12-13-1905-san-jose/README.md) | Local speech recognition on two sites and peak reporting | [Aggregate counts](2026-12-13-1905-san-jose/README.md#a-short-sample-of-local-activity) |
 | 2026-12-13 18:51 | [P25 and spectrum survey](2026-12-13-1851-san-jose/README.md) | Two systems, three sites and a moving comb | [Zoom comparison](2026-12-13-1851-san-jose/comb.png) · [Peak log](2026-12-13-1851-san-jose/peaks.csv) |
@@ -21,15 +22,17 @@ Newest first by UTC start. The reports below cover live reception in the San Jos
 
 | Rank | ID | Impact | How to verify |
 |---|---|---|---|
-| 1 | [RF-010](2026-12-13-1905-san-jose/README.md#receiver-checks) | A reported peak can cover almost the whole sweep with zero duty. The cluster and duty calculations use different floor estimates. | Replay passes with a changing noise floor. Verify a floor shift alone cannot create a wide occupied signal. |
-| 2 | [RF-011](2026-12-13-1905-san-jose/README.md#a-short-sample-of-local-activity) | Nonempty speech records include short acknowledgments and garbled audio. | Test noisy, synthetic speech and separate transcript availability from intelligibility in the report. |
+| 1 | [RF-015](2026-12-13-2058-discovery/README.md#what-the-receiver-measured) | The narrow spectrum API returned the 200-peak limit on 70 cm. Missing cells can look quiet. | Subdivide a capped span and compare the merged cells with an uncapped reference. |
+| 2 | [RF-016](2026-12-13-2058-discovery/README.md#offline-comparison) | Short snapshots can miss interleaved text, even when the correct decoder is tried. | Compare several capture lengths against the same Olivia and MT63 reference signals. |
 
-### Resolved in the working tree
+### Resolved
 
 Ranks below reflect priority within each round of fixes.
 
 | Rank | ID | Change | Verification |
 |---|---|---|---|
+| 1 | [RF-010](../server/src/sweep_api.rs) | Measure clustering, duty and relative peak strength against the same per-pass floor. | A 50 dB floor jump across 16 passes preserved the single narrow signal and created no extra peaks. |
+| 2 | [RF-011](../docs/02-protocol.md#speech-review) | Label speech fragments, empty output and review cues independently of record availability. | Synthetic durations, repetition, noise markers and pre-limit counts. These tests do not measure recognition accuracy. |
 | 1 | [RF-012](2026-12-13-1954-mode-hunt/README.md#acquisition-check) | Channelizer replay recordings now stop at the sample limit and file sources propagate RF center. | A ten-second snapshot at 8 kS/s held 80,000 samples and retained 14.070 MHz. |
 | 2 | [RF-013](../blocks/tests/fldigi_modes_e2e.rs) | Fixed the cached DominoEX reverse flag. | Both orientations recover the phrase only with matching polarity. |
 | 3 | [RF-014](2026-12-13-1954-mode-hunt/README.md#live-windows) | Report FEC-verified embedded DMR blocks even without a call header. | Regression uses the live counters from 441.850 MHz. |

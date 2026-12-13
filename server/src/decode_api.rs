@@ -108,7 +108,8 @@ pub struct DecodeReq {
 struct Collector(Mutex<Vec<(String, Value)>>);
 
 impl DecoderSink for Collector {
-    fn emit(&self, kind: &str, data: Value) {
+    fn emit(&self, kind: &str, mut data: Value) {
+        crate::decoder_store::annotate_speech(kind, &mut data);
         if let Ok(mut v) = self.0.lock() {
             v.push((kind.to_string(), data));
         }
@@ -471,8 +472,11 @@ async fn run_in_child(
         Some(p) => PathBuf::from(p),
         None => std::env::current_exe().context("locating ferrited")?,
     };
+    // Multiple trials of the same snapshot can start in one millisecond.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let job = std::env::temp_dir().join(format!(
-        "ferrite-decode-{}-{}.json",
+        "ferrite-decode-{}-{}-{}.json",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::process::id(),
         crate::capture::now_ms()
     ));

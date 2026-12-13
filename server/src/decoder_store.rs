@@ -201,6 +201,55 @@ pub fn is_live_kind(kind: &str) -> bool {
     ) || kind.starts_with("params/")
 }
 
+/// Triage evidence for reviewing ASR output. This cannot verify what was said.
+/// Keep every record, including short but potentially meaningful replies.
+pub(crate) fn annotate_speech(kind: &str, data: &mut Value) {
+    if !matches!(kind, "trunk_text" | "transcribe") || !data.is_object() {
+        return;
+    }
+    let text = data["text"].as_str().unwrap_or("").trim().to_lowercase();
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let n = words.len();
+    let unique = words.iter().collect::<std::collections::HashSet<_>>().len();
+    let mut reasons = Vec::new();
+    if text.contains("inaudible")
+        || text.contains("[music")
+        || text.contains("(music")
+        || text.contains("indistinct")
+        || text.contains("[noise")
+    {
+        reasons.push("non_speech_marker");
+    }
+    if n >= 6 && unique * 2 <= n {
+        reasons.push("repeated_words");
+    }
+    if n >= 4 && words.iter().filter(|w| w.chars().count() == 1).count() * 2 > n {
+        reasons.push("isolated_characters");
+    }
+    if let Some(seconds) = data["voiced_s"].as_f64() {
+        if seconds < 0.45 && n > 0 {
+            reasons.push("little_audio");
+        }
+        if n > 4 && n as f64 > seconds * 6.0 {
+            reasons.push("high_word_rate");
+        }
+    }
+    let label = if n == 0 {
+        "empty"
+    } else if !reasons.is_empty() {
+        "review"
+    } else if n < 5 {
+        "fragment"
+    } else {
+        "candidate"
+    };
+    data["speech_quality"] =
+        serde_json::json!({"label":label,"words":n,"reasons":reasons,"verified":false});
+}
+
 /// Kinds that carry decodes heard off the air (and so get an RF
 /// [`Record::ctx`]): everything except the live kinds and the
 /// bookkeeping logs (activity, AI transcript, jobs).
@@ -546,6 +595,7 @@ impl DecoderStore {
 
     /// Fold one record into `kind` per its policy; broadcasts the delta.
     pub fn apply(&self, kind: &str, mut data: Value) {
+        annotate_speech(kind, &mut data);
         if kind == "dsd" || kind == "transcribe" {
             self.speakers
                 .lock()
@@ -1099,6 +1149,24 @@ mod tests {
             k.current[REPLACE_KEY].data["signals"],
             serde_json::json!([1, 2])
         );
+    }
+
+    #[test]
+    fn speech_quality_is_triage_and_never_removes_text() {
+        for (text, seconds, want) in [
+            ("", 2.0, "empty"),
+            ("Copy that.", 1.0, "fragment"),
+            ("[Music playing]", 3.0, "review"),
+            ("go now go now go now", 4.0, "review"),
+            ("We are ready for another check", 0.5, "review"),
+            ("We are ready for another check", 3.0, "candidate"),
+        ] {
+            let mut v = serde_json::json!({"text":text,"voiced_s":seconds});
+            annotate_speech("trunk_text", &mut v);
+            assert_eq!(v["text"], text);
+            assert_eq!(v["speech_quality"]["label"], want);
+            assert_eq!(v["speech_quality"]["verified"], false);
+        }
     }
 
     #[test]

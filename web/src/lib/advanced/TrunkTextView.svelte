@@ -64,6 +64,13 @@
       <div class="border-l-[3px] px-2 py-1" style:border-color={groupColour(String(c.tg))}>
         <div class="flex items-center gap-2 font-mono text-[11px]">
           <span class="shrink-0 text-slate-500">{hms(c.started_ms ?? c.ended_ms)}</span>
+          {#if c.speech_quality}
+            <span
+              class="shrink-0 text-[10px] text-slate-400"
+              title={['Unverified speech recognition', ...c.speech_quality.reasons].join(' · ')}
+              >{c.speech_quality.label}</span
+            >
+          {/if}
           {#if c.emergency}
             <span class="rounded-sm bg-rose-900/70 px-1 text-[9px] text-rose-200">EMRG</span>
           {:else if pr}

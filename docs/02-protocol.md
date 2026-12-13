@@ -661,7 +661,7 @@ ferrite-ctl inspect 14.0715M --snapshot "$SNAPSHOT_ID" --width 320 --try-decode
 
 For MCP or `POST /api/inspect`, set `try_decode: true`. The default is
 measurement only. With that flag, the daemon tries up to three matching
-presets sequentially on the same IQ in isolated decoder processes.
+presets concurrently on the same IQ in isolated decoder processes.
 A live inspect still tunes and records once. No additional tuning occurs
 for the attempts. If no candidate fits, `attempts` is empty.
 
@@ -672,6 +672,13 @@ for the attempts. If no candidate fits, `attempts` is empty.
   from transition intervals against 45.45, 50, 75 and 100 baud. A weak
   timing fit leaves the rate unknown. A 170 Hz pair can trigger both
   amateur RTTY polarities. Shifts of 425 and 850 Hz have separate presets.
+- Additional HF candidates use bandwidth, tone counts, keying and
+  envelope shape. These include BPSK31, Olivia and Contestia 8/500,
+  DominoEX 16 in both orientations, THROB4 and MT63 1000L/S. Start
+  with an expected width near 650 Hz for multitone modes. Nearby
+  signals can merge and a preamble can look like a two-tone signal.
+  The returned attempts put word-group evidence first, then sort by
+  word and character counts. This ranking has no checksum.
 - Each attempt has a 256-character preview, a truncation flag and
   evidence (`empty`, `fragment`, or `word_groups`). Word groups require
   three alphanumeric groups of at least three characters each and at
@@ -679,7 +686,31 @@ for the attempts. If no candidate fits, `attempts` is empty.
   cues only. No candidate is automatically verified. Cross-check the
   content or repeat on a fresh window.
 
+### Speech review
+
+The `transcribe` and `trunk_text` records carry `speech_quality` with
+`label`, `words`, `reasons` and `verified: false`. The transcript history
+response includes `quality_counts` over all matching rows before the
+result limit. Older history is annotated when read.
+
+- `empty` has no alphanumeric words.
+- `review` flags non-speech markers, heavy repetition, mostly isolated
+  characters, very little voiced audio or unusually many words per
+  voiced second. The last two checks need `voiced_s`.
+- `fragment` contains fewer than five words and no warning.
+- `candidate` has at least five words and no warning.
+
+These are text and duration heuristics. Fluent recognition errors can
+pass and short accurate replies can be fragments. The labels preserve
+the original text. Verify sensitive details against audio.
+
 ### Sweep results
+
+Each bin is compared with that step’s median in the same pass. The
+strongest per-pass excess determines the cluster peak and `peak_db`.
+Duty uses the same threshold. The absolute max-hold `level_dbfs` can
+come from another pass. A uniform change in gain should not create a
+band-wide peak.
 
 `total_peaks` counts above-threshold clusters before the cap. The length
 of `peaks` is `returned_peaks`. When `truncated` is true, increase

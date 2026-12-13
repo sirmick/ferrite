@@ -937,7 +937,7 @@ pub struct InspectArgs {
     /// Measure an existing snapshot (`snapshot` id) instead of tuning.
     #[serde(default)]
     pub snapshot: Option<String>,
-    /// Try up to three CW/RTTY candidates offline on the same IQ. Results are unverified.
+    /// Try up to three HF candidates offline on the same IQ. Results are unverified.
     #[serde(default)]
     pub try_decode: bool,
     /// Take the radio from the spectrum analyzer.
@@ -3089,7 +3089,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Characterise ONE signal. For narrow CW or FSK, pass width_hz and try_decode=true to replay matched presets on one snapshot. Treat word groups as tentative. This is the step between finding it (`sweep` / `emitters`) and naming it. Points the receiver at `emitter_id` (or `freq_hz`), records `secs` of IQ (default 3), and measures what an operator reads off a waterfall: refined centre (`freq_hz`, `offset_hz`), 99 % occupied width, peak / power / floor / SNR, distinct spectral lines (`tones`, with how often each dominates) → `fsk_shift_hz` when two take turns (MFSK when more), keying (`keyed`, `duty`, `bursts` count / on-ms / gap / regular `period_s`), envelope periodicity (`envelope_period_s` — catches fast pulse trains), `envelope_cv` / `constant_envelope` (FM / FSK / PSK flat vs AM / SSB / OFDM / noise), and a one-line `hint`. Returns the spectrogram of the span as an IMAGE (time runs down, frequency left → right) — look at it. The result is an `analysis` card in the AI panel and its headline is stored on the emitter (`emitters` shows `inspect`). Lease like `tune`: while the spectrum analyzer runs it's `RADIO_BUSY` unless `force`; `restore:true` goes back to the sweep after. Then: `sigwiki_identify` with the measured width / shift / keying, a decoder preset + `await_events` if it's a known mode, and `label_emitter` with the features as evidence."
+        description = "Characterise ONE signal. For HF, pass width_hz and try_decode=true to run up to three candidate decoders concurrently on the same snapshot. Results are ranked by unverified text evidence. Treat word groups as tentative. This is the step between finding it (`sweep` / `emitters`) and naming it. Points the receiver at `emitter_id` (or `freq_hz`), records `secs` of IQ (default 3), and measures what an operator reads off a waterfall: refined centre (`freq_hz`, `offset_hz`), 99 % occupied width, peak / power / floor / SNR, distinct spectral lines (`tones`, with how often each dominates) → `fsk_shift_hz` when two take turns (MFSK when more), keying (`keyed`, `duty`, `bursts` count / on-ms / gap / regular `period_s`), envelope periodicity (`envelope_period_s` — catches fast pulse trains), `envelope_cv` / `constant_envelope` (FM / FSK / PSK flat vs AM / SSB / OFDM / noise), and a one-line `hint`. Returns the spectrogram of the span as an IMAGE (time runs down, frequency left → right) — look at it. The result is an `analysis` card in the AI panel and its headline is stored on the emitter (`emitters` shows `inspect`). Lease like `tune`: while the spectrum analyzer runs it's `RADIO_BUSY` unless `force`; `restore:true` goes back to the sweep after. Then: `sigwiki_identify` with the measured width / shift / keying, a decoder preset + `await_events` if it's a known mode, and `label_emitter` with the features as evidence."
     )]
     async fn inspect(
         &self,
@@ -3189,7 +3189,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "The full on-disk transcript history — every per-call trunk transcript (`kind='trunk_text'`, default) or live voice transcript (`kind='transcribe'`) ever made, not just the store's last 512 that `decodes` holds. A window (`since_ms` / `until_ms`, default the last 24 h), a case-insensitive `query` (`'veterans'`, `'SJFD Dispatch'`, `'engine 34'`), and `limit` (newest N, default 200; 0 = all). Returns `{in_window, matched, returned, truncated, records:[{at_ms, data:{tg, tg_name, tg_group, tier, started_ms, duration_s, text, segments, …}, ctx}]}` oldest first. For a night's summary: query by agency or keyword, or page through with since/until."
+        description = "Speech quality is unverified triage. quality_counts covers all matches before the limit. The full on-disk transcript history — every per-call trunk transcript (`kind='trunk_text'`, default) or live voice transcript (`kind='transcribe'`) ever made, not just the store's last 512 that `decodes` holds. A window (`since_ms` / `until_ms`, default the last 24 h), a case-insensitive `query` (`'veterans'`, `'SJFD Dispatch'`, `'engine 34'`), and `limit` (newest N, default 200; 0 = all). Returns `{in_window, matched, returned, truncated, records:[{at_ms, data:{tg, tg_name, tg_group, tier, started_ms, duration_s, text, segments, …}, ctx}]}` oldest first. For a night's summary: query by agency or keyword, or page through with since/until."
     )]
     async fn transcripts(
         &self,

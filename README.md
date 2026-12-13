@@ -107,6 +107,13 @@ Explorer can retune the shared receiver. Chat provides a tool-free conversation.
 **Network access**
 The development script exposes the UI and receiver API on all interfaces. Keep these services on a trusted network. The standalone command above binds HTTP to loopback.
 
+## Autonomous discovery
+
+[Run a local survey](tools/discovery/README.md) to compare sampled
+occupancy across six amateur bands. The worker records SQLite history,
+ranks narrow HF signals and tries matching decoders on the same IQ.
+It releases the receiver between rounds.
+
 ## Listening ledger
 
 [Browse all sessions](analysis/README.md) · [See ranked fixes](analysis/README.md#ranked-fixes) · [Add a session](analysis/README.md#add-a-session)

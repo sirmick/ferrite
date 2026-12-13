@@ -182,6 +182,12 @@ export function prioChip(
 /** One `trunk_text` record (server call_transcribe: a recorded clear
  *  call, transcribed whole by the offline model). */
 export interface CallText {
+  speech_quality?: {
+    label: 'empty' | 'fragment' | 'review' | 'candidate';
+    reasons: string[];
+    words: number;
+    verified: false;
+  };
   t?: string;
   file?: string;
   tg?: number;

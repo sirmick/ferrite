@@ -51,7 +51,7 @@ pub struct InspectReq {
     /// Measure an existing snapshot instead of tuning + recording.
     #[serde(default)]
     pub snapshot: Option<String>,
-    /// Try at most three matching CW/RTTY presets on this recording.
+    /// Try at most three matching HF presets on this recording.
     #[serde(default)]
     pub try_decode: bool,
     #[serde(default)]
@@ -313,6 +313,54 @@ fn candidates(f: &fa::Features) -> Vec<(&'static str, f64)> {
     if f.snr_db < 12.0 || f.duty < 0.05 {
         return vec![];
     }
+    // A pair of strong edge tones can be the preamble of a multitone
+    // signal. Use the occupied width and interior lines as well as shift.
+    let dial = (f.freq_hz - 1500.0).round();
+    let width = f.occupied_hz;
+    let tones = f.tones.len();
+    if f.snr_db >= 15.0 && f.secs >= 2.0 && f.res_hz <= 12.0 {
+        let active = f.tones.iter().filter(|t| t.share >= 0.05).count();
+        if (420.0..=570.0).contains(&width) && tones >= 5 && f.duty >= 0.5 {
+            return vec![("olivia-8-500", dial), ("contestia-8-500", dial)];
+        }
+        if (230.0..=340.0).contains(&width) && active >= 4 && f.constant_envelope {
+            return vec![("dominoex-16", dial), ("dominoex-16-rev", dial)];
+        }
+        if (110.0..=175.0).contains(&width)
+            && active >= 3
+            && tones >= 5
+            && f.envelope_period_s
+                .is_some_and(|s| (0.21..=0.29).contains(&s))
+        {
+            let mid = f
+                .tones
+                .iter()
+                .map(|t| t.freq_hz)
+                .fold(f64::INFINITY, f64::min)
+                + f.tones
+                    .iter()
+                    .map(|t| t.freq_hz)
+                    .fold(f64::NEG_INFINITY, f64::max);
+            return vec![("throb-4", (mid / 2.0 - 1500.0).round())];
+        }
+        if (900.0..=1120.0).contains(&width)
+            && tones >= 2
+            && !f.constant_envelope
+            && (f.tones[0].freq_hz - f.tones[1].freq_hz).abs() > 850.0
+        {
+            return vec![("mt63-1000L", dial), ("mt63-1000S", dial)];
+        }
+        if (38.0..=85.0).contains(&width)
+            && !f.keyed
+            && f.constant_envelope
+            && f.duty >= 0.6
+            && width >= 6.0 * f.res_hz
+            && tones <= 2
+            && f.fsk_shift_hz.is_none()
+        {
+            return vec![("psk31-31", dial)];
+        }
+    }
     if let (Some(mid), Some(shift)) = (f.fsk_center_hz, f.fsk_shift_hz) {
         let dial = (mid - 1500.0).round();
         let near = |hz: f64| (shift - hz).abs() <= (2.0 * f.res_hz).clamp(12.0, 30.0);
@@ -370,8 +418,10 @@ async fn try_candidates(
     snapshot: &str,
     plans: &[(&str, f64)],
 ) -> Vec<Value> {
-    let mut attempts = Vec::new();
-    for &(preset, dial) in plans {
+    use futures_util::future::join_all;
+    // Separate child processes isolate fldigi globals. Stable sorting
+    // preserves the measurement preference on ties.
+    let mut results = join_all(plans.iter().take(3).map(|&(preset, dial)| async move {
         let req = crate::decode_api::DecodeReq {
             snapshot: Some(snapshot.to_owned()),
             preset: preset.to_owned(),
@@ -394,9 +444,18 @@ async fn try_candidates(
                 attempt["error"] = json!("offline decode failed");
             }
         }
-        attempts.push(attempt);
-    }
-    attempts
+        attempt
+    }))
+    .await;
+    results.sort_by_key(|v| {
+        let q = &v["quality"];
+        std::cmp::Reverse((
+            q["evidence"] == "word_groups",
+            q["word_groups"].as_u64(),
+            q["characters"].as_u64(),
+        ))
+    });
+    results
 }
 
 #[cfg(test)]

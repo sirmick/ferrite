@@ -322,7 +322,7 @@ enum Cmd {
         width: Option<String>,
         #[arg(long)]
         secs: Option<f64>,
-        /// Replay matching CW/RTTY presets on the same snapshot.
+        /// Replay matching HF presets on the same snapshot.
         #[arg(long)]
         try_decode: bool,
         /// Measure a kept snapshot instead of tuning.
