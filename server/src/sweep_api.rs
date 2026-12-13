@@ -72,9 +72,13 @@ pub struct SweepReq {
 
 /// One emitter in the summary. `*_db` are over the local (per-step)
 /// floor, like the `spectrum` tool's peaks.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SweepPeak {
     pub freq_hz: f64,
+    /// Actual LO of the step containing this peak.
+    pub center_hz: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub possible_artifact: Option<TrackingEvidence>,
     /// Max-hold level, dBFS.
     pub level_dbfs: f32,
     /// Max-hold over the floor, dB.
@@ -89,6 +93,14 @@ pub struct SweepPeak {
     pub bursty: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TrackingEvidence {
+    pub reference_id: String,
+    pub previous_hz: f64,
+    pub previous_center_hz: f64,
+    pub offset_error_hz: f64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SweepSummary {
     pub range_hz: [f64; 2],
@@ -100,6 +112,9 @@ pub struct SweepSummary {
     /// Lowest / highest per-step floor — a wide spread is the radio's
     /// gain ladder changing across bands, not signal.
     pub floor_range_dbfs: [f32; 2],
+    pub total_peaks: usize,
+    pub returned_peaks: usize,
+    pub truncated: bool,
     pub peaks: Vec<SweepPeak>,
     /// `[freq_hz, maxhold_dbfs]`, evenly spaced over the range.
     pub profile: Vec<[f64; 2]>,
@@ -108,6 +123,7 @@ pub struct SweepSummary {
 /// Per-step accumulator over passes.
 #[derive(Debug, Clone)]
 pub struct StepAcc {
+    pub center_hz: Option<f64>,
     pub f_lo_hz: f64,
     pub bin_hz: f64,
     pub max: Vec<f32>,
@@ -119,6 +135,7 @@ pub struct StepAcc {
 impl StepAcc {
     pub fn new(f_lo_hz: f64, bin_hz: f64, n: usize) -> Self {
         Self {
+            center_hz: None,
             f_lo_hz,
             bin_hz,
             max: vec![f32::NEG_INFINITY; n],
@@ -175,6 +192,7 @@ pub fn summarize(
     profile_points: usize,
 ) -> SweepSummary {
     struct Bin {
+        step: usize,
         f: f64,
         max: f32,
         avg: f32,
@@ -184,9 +202,10 @@ pub fn summarize(
     }
     let floors: Vec<f32> = steps.iter().map(StepAcc::floor).collect();
     let mut bins: Vec<Bin> = Vec::new();
-    for (s, &floor) in steps.iter().zip(&floors) {
+    for (step, (s, &floor)) in steps.iter().zip(&floors).enumerate() {
         for k in 0..s.max.len() {
             bins.push(Bin {
+                step,
                 f: s.f_lo_hz + k as f64 * s.bin_hz,
                 max: s.max[k],
                 avg: s.avg_db(k),
@@ -246,6 +265,8 @@ pub fn summarize(
             let duty = bins[k].on as f32 / passes as f32;
             SweepPeak {
                 freq_hz: f.round(),
+                center_hz: steps[bins[k].step].center_hz,
+                possible_artifact: None,
                 level_dbfs: round1(top),
                 peak_db: round1(top - bins[k].floor),
                 avg_db: round1(bins[k].avg - bins[k].floor),
@@ -256,6 +277,7 @@ pub fn summarize(
         })
         .collect();
     peaks.sort_by(|a, b| b.peak_db.total_cmp(&a.peak_db));
+    let total_peaks = peaks.len();
     peaks.truncate(max_peaks);
     let profile = if profile_points == 0 || bins.is_empty() {
         Vec::new()
@@ -292,6 +314,9 @@ pub fn summarize(
             round1(finite.iter().copied().fold(f32::INFINITY, f32::min)),
             round1(finite.iter().copied().fold(f32::NEG_INFINITY, f32::max)),
         ],
+        total_peaks,
+        returned_peaks: peaks.len(),
+        truncated: total_peaks > peaks.len(),
         peaks,
         profile,
     }
@@ -299,6 +324,62 @@ pub fn summarize(
 
 fn round1(v: f32) -> f32 {
     (v * 10.0).round() / 10.0
+}
+
+/// Require coverage of both RF positions in both sweeps. A fixed counterpart
+/// at either end wins, particularly on regularly spaced channel grids.
+fn flag_tracking(s: &mut SweepSummary, previous: &Value) {
+    let old = &previous["result"];
+    let Some(id) = previous["id"].as_str() else {
+        return;
+    };
+    if previous["complete"] != true
+        || old["truncated"] != false
+        || old["passes"].as_u64().unwrap_or(0) < 2
+        || old["rbw_hz"].as_f64() != Some(s.rbw_hz)
+    {
+        return;
+    }
+    let (Some(lo), Some(hi)) = (old["range_hz"][0].as_f64(), old["range_hz"][1].as_f64()) else {
+        return;
+    };
+    let Ok(peaks) = serde_json::from_value::<Vec<SweepPeak>>(old["peaks"].clone()) else {
+        return;
+    };
+    let tol = 2.0 * s.rbw_hz;
+    let overlap = (lo.max(s.range_hz[0]) + tol)..=(hi.min(s.range_hz[1]) - tol);
+    let fixed = |a: &SweepPeak, b: &SweepPeak| {
+        (a.freq_hz - b.freq_hz).abs() <= tol.max(0.5 * (a.width_hz + b.width_hz))
+    };
+    let candidates: Vec<_> = peaks
+        .iter()
+        .filter(|p| {
+            p.duty >= 0.8 && overlap.contains(&p.freq_hz) && !s.peaks.iter().any(|q| fixed(p, q))
+        })
+        .collect();
+    for p in &mut s.peaks {
+        let Some(center) = p.center_hz else { continue };
+        if p.duty < 0.8 || !overlap.contains(&p.freq_hz) || peaks.iter().any(|q| fixed(p, q)) {
+            continue;
+        }
+        let mut matches = candidates.iter().filter_map(|q| {
+            let old_center = q.center_hz?;
+            let shift = center - old_center;
+            let error = p.freq_hz - q.freq_hz - shift;
+            (shift.abs() >= 3.0 * tol && error.abs() <= tol)
+                .then_some((q.freq_hz, old_center, error))
+        });
+        if let (Some((previous_hz, previous_center_hz, offset_error_hz)), None) =
+            (matches.next(), matches.next())
+        {
+            p.possible_artifact = Some(TrackingEvidence {
+                reference_id: id.to_owned(),
+                previous_hz,
+                previous_center_hz,
+                offset_error_hz,
+            });
+        }
+    }
 }
 
 /// Plain-text rendering for the CLI / the AI panel.
@@ -337,9 +418,15 @@ pub fn render_text(s: &SweepSummary) -> String {
         s.floor_range_dbfs[0],
         s.floor_range_dbfs[1],
     ));
+    out.push_str(&format!(
+        "Showing {} of {} peak clusters{}\n",
+        s.returned_peaks,
+        s.total_peaks,
+        if s.truncated { " (truncated)" } else { "" }
+    ));
     for p in &s.peaks {
         out.push_str(&format!(
-            "{:>12.4} MHz  +{:>4.1} dB  {:>6.1} dBFS  {:>7.1} kHz{}\n",
+            "{:>12.4} MHz  +{:>4.1} dB  {:>6.1} dBFS  {:>7.1} kHz{}{}\n",
             p.freq_hz / 1e6,
             p.peak_db,
             p.level_dbfs,
@@ -348,6 +435,11 @@ pub fn render_text(s: &SweepSummary) -> String {
                 format!("  bursty (duty {:.2})", p.duty)
             } else {
                 String::new()
+            },
+            if p.possible_artifact.is_some() {
+                "  possible artifact (tracks LO)"
+            } else {
+                ""
             }
         ));
     }
@@ -382,11 +474,43 @@ pub async fn post_sweep(
     headers: HeaderMap,
     Json(req): Json<SweepReq>,
 ) -> Result<Json<Value>, AppError> {
+    if let (Some(lo), Some(hi)) = (req.lo_hz, req.hi_hz) {
+        if !(hi > lo) {
+            return Err(AppError::bad_request(
+                "SWEEP_REJECTED",
+                "need lo_hz < hi_hz",
+            ));
+        }
+    }
+    // Keep the cleanup owner alive when the HTTP request is cancelled.
+    // Only the collection loop observes cancellation, never a partial retune.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let result = sweep_transaction(&state, headers, &req, &tx).await;
+        if let Err(Err(error)) = tx.send(result) {
+            tracing::warn!(?error, "sweep client disconnected");
+        }
+    });
+    rx.await
+        .map_err(|_| AppError::internal("SWEEP_FAILED", "sweep worker exited"))?
+}
+
+type SweepResult = Result<Json<Value>, AppError>;
+
+async fn sweep_transaction(
+    state: &AppState,
+    headers: HeaderMap,
+    req: &SweepReq,
+    tx: &tokio::sync::oneshot::Sender<SweepResult>,
+) -> SweepResult {
+    let _gate = state
+        .try_sweep()
+        .ok_or_else(|| AppError::conflict("RADIO_BUSY", "a sweep is already in progress"))?;
+    let running = state.status().await == PipelineStatus::Running;
     let by = caller(&headers);
     // 1. Take the radio if needed.
     let mut entered = false;
     if !state.stepped_active().await {
-        let running = state.status().await == PipelineStatus::Running;
         if running && !req.force {
             return Err(AppError::conflict(
                 "RADIO_BUSY",
@@ -400,6 +524,55 @@ pub async fn post_sweep(
             .map_err(|e| AppError::radio_or_bad_request("SWEEP_FAILED", &e))?;
         entered = true;
     }
+    let result = measure(state, req, by, tx).await;
+    finish_sweep(state, running, entered, req.restore, result).await
+}
+
+async fn finish_sweep(
+    state: &AppState,
+    running: bool,
+    entered: bool,
+    restore: bool,
+    result: SweepResult,
+) -> SweepResult {
+    // A forced UI change can supersede the sweep. Never leave a different mode.
+    let restored = restore && state.stepped_active().await;
+    if restored {
+        if !running {
+            state.stop().await;
+        }
+        let cleanup = async {
+            state.return_from_mode().await?;
+            if running && state.status().await != PipelineStatus::Running {
+                state.start().await?;
+            }
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        if let Err(err) = cleanup {
+            let prior = result
+                .as_ref()
+                .err()
+                .map(|e| format!(" after {e:?}"))
+                .unwrap_or_default();
+            return Err(AppError::internal(
+                "SWEEP_RESTORE_FAILED",
+                format!("receiver restoration failed{prior}: {err:#}"),
+            ));
+        }
+    }
+    let Json(mut out) = result?;
+    out["entered"] = json!(entered);
+    out["restored"] = json!(restored);
+    Ok(Json(out))
+}
+
+async fn measure(
+    state: &AppState,
+    req: &SweepReq,
+    by: String,
+    tx: &tokio::sync::oneshot::Sender<SweepResult>,
+) -> SweepResult {
     if state.status().await != PipelineStatus::Running {
         state
             .start()
@@ -431,14 +604,6 @@ pub async fn post_sweep(
             req.gain_db,
         ),
     );
-    if let (Some(lo), Some(hi)) = (req.lo_hz, req.hi_hz) {
-        if !(hi > lo) {
-            return Err(AppError::bad_request(
-                "SWEEP_REJECTED",
-                "need lo_hz < hi_hz",
-            ));
-        }
-    }
     if !aim.is_empty() {
         state
             .apply_src_params(aim)
@@ -458,7 +623,13 @@ pub async fn post_sweep(
     let mut cfg_seen = None;
     let mut front_ends: BTreeMap<u64, StepFrontEnd> = BTreeMap::new();
     let complete = loop {
-        let (cfg, rows) = fresh_rows(&state, since);
+        if tx.is_closed() || !state.stepped_active().await {
+            return Err(AppError::conflict(
+                "SWEEP_CANCELLED",
+                "client disconnected or analyzer was replaced",
+            ));
+        }
+        let (cfg, rows) = fresh_rows(state, since);
         if cfg != cfg_seen {
             // A config change mid-collection (someone re-aimed): restart.
             accs.clear();
@@ -504,6 +675,7 @@ pub async fn post_sweep(
             let acc = accs
                 .entry(step)
                 .or_insert_with(|| StepAcc::new(f_lo, bin, db.len()));
+            acc.center_hz = r.get("center_hz").and_then(Value::as_f64);
             if acc.max.len() == db.len() && acc.passes < passes {
                 acc.fold(&db, thr);
             }
@@ -526,7 +698,7 @@ pub async fn post_sweep(
         ));
     }
     let steps: Vec<StepAcc> = accs.into_values().collect();
-    let summary = summarize(
+    let mut summary = summarize(
         &steps,
         range,
         thr,
@@ -534,6 +706,13 @@ pub async fn post_sweep(
         req.profile_points.unwrap_or(64).min(512),
     );
     let front_end = front_end_segments(&front_ends);
+    if complete && summary.passes >= 2 && !summary.truncated {
+        if let Some(prev) = state.decoder_store().latest_analysis("sweep") {
+            if crate::decoder_store::now_ms().saturating_sub(prev.at_ms) <= 300_000 {
+                flag_tracking(&mut summary, &prev.data);
+            }
+        }
+    }
     let mut text = render_text(&summary);
     for seg in &front_end {
         text.push_str(&format!(
@@ -559,24 +738,14 @@ pub async fn post_sweep(
                 "rbw_hz": summary.rbw_hz, "passes": summary.passes,
                 "threshold_db": thr,
             },
+            "complete": complete,
             "result": &summary,
             "text": text,
         }),
     );
-    // 5. Hand the radio back if asked.
-    let mut restored = false;
-    if req.restore {
-        state
-            .return_from_mode()
-            .await
-            .map_err(|e| AppError::radio_or_bad_request("SWEEP_FAILED", &e))?;
-        restored = true;
-    }
     let mut out = serde_json::to_value(&summary).unwrap_or_default();
     if let Some(o) = out.as_object_mut() {
         o.insert("complete".into(), json!(complete));
-        o.insert("entered".into(), json!(entered));
-        o.insert("restored".into(), json!(restored));
         o.insert("analysis_id".into(), json!(id));
         o.insert("front_end".into(), json!(front_end));
         o.insert("text".into(), json!(text));
@@ -608,6 +777,73 @@ fn front_end_segments(steps: &BTreeMap<u64, StepFrontEnd>) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn empty_sweep_returns_original_error_and_receiver_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let preset = json!({"name":"receiver","environments":["node","browser"],
+            "blocks":{"src":{"type":"Source","placement":"node","params":{"sample_rate_hz":1000.0}},
+            "sink":{"type":"Decimator","placement":"browser","params":{"factor":2,"num_taps":17,"cutoff_normalized":0.2}}},
+            "wires":[["src.out","sink.in"]]});
+        std::fs::write(dir.path().join("receiver.json"), preset.to_string()).unwrap();
+        std::fs::write(
+            dir.path().join("panorama.json"),
+            include_str!("../../flowgraphs/panorama.json"),
+        )
+        .unwrap();
+        let source = ferrite_runtime::SourceConfig {
+            type_name: "SineSource".into(),
+            params: json!({"rate_hz":1000.0,"tone_freq_abs_hz":100.0,"amplitude":0.5,"center_freq_hz":0.0}),
+        };
+        let state = AppState::new(
+            serde_json::from_value(preset).unwrap(),
+            source.clone(),
+            Duration::from_millis(5),
+        )
+        .with_presets_dir(dir.path().into());
+        for running in [false, true] {
+            state.load_preset_by_name(PANORAMA_PRESET).await.unwrap();
+            assert!(state.stepped_active().await);
+            let failure = Err(AppError::internal("SWEEP_FAILED", "no sweep rows arrived"));
+            let result = finish_sweep(&state, running, true, true, failure).await;
+            assert!(
+                matches!(
+                    result,
+                    Err(AppError::Internal {
+                        code: "SWEEP_FAILED",
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+            assert_eq!(state.get_flowgraph().await.name, "receiver");
+            assert_eq!(state.get_source().await, source);
+            assert_eq!(state.status().await == PipelineStatus::Running, running);
+            state.stop().await;
+        }
+        let req = SweepReq {
+            lo_hz: Some(2.0),
+            hi_hz: Some(1.0),
+            ..Default::default()
+        };
+        assert!(matches!(
+            post_sweep(State(state.clone()), HeaderMap::new(), Json(req)).await,
+            Err(AppError::BadRequest {
+                code: "SWEEP_REJECTED",
+                ..
+            })
+        ));
+        assert!(!state.stepped_active().await);
+        let _gate = state.try_sweep().unwrap();
+        assert!(matches!(
+            post_sweep(
+                State(state.clone()),
+                HeaderMap::new(),
+                Json(SweepReq::default())
+            )
+            .await,
+            Err(AppError::Conflict { .. })
+        ));
+    }
 
     fn step(f_lo: f64, floor: f32, n: usize, sigs: &[(usize, f32)]) -> Vec<f32> {
         let _ = f_lo;
@@ -643,6 +879,82 @@ mod tests {
         assert!(f.iter().any(|x| (x - 101.25e6).abs() < 1_000.0));
         assert!(s.floor_range_dbfs[1] - s.floor_range_dbfs[0] > 10.0);
         assert_eq!(s.profile.len(), 20);
+    }
+
+    #[test]
+    fn capped_clusters_report_the_full_count() {
+        let mut a = StepAcc::new(0.0, 1000.0, 200);
+        a.fold(
+            &step(0.0, -100.0, 200, &[(30, -56.0), (80, -30.0), (150, -45.0)]),
+            10.0,
+        );
+        for limit in [1, 3, 4] {
+            let s = summarize(std::slice::from_ref(&a), [0.0, 200e3], 10.0, limit, 0);
+            assert_eq!(s.total_peaks, 3);
+            assert_eq!(s.returned_peaks, limit.min(3));
+            assert_eq!(s.truncated, limit < 3);
+            assert_eq!(render_text(&s).contains("truncated"), limit < 3);
+            assert!((s.peaks[0].freq_hz - 80e3).abs() < 1000.0);
+        }
+    }
+
+    #[test]
+    fn shifted_sweeps_preserve_fixed_signals_and_flag_receiver_offsets() {
+        let make = |start: f64, signals: &[(usize, f32)]| {
+            let mut a = StepAcc::new(start, 1000.0, 400);
+            a.center_hz = Some(start + 200e3);
+            for _ in 0..3 {
+                a.fold(&step(start, -100.0, 400, signals), 10.0);
+            }
+            summarize(&[a], [start, start + 400e3], 10.0, 20, 0)
+        };
+        let prev = make(0.0, &[(100, -50.0), (250, -30.0)]);
+        let old = json!({"id":"first","complete":true,"result":prev});
+        let mut next = make(50e3, &[(50, -50.0), (250, -30.0)]);
+        flag_tracking(&mut next, &old);
+        assert!(next.peaks[0].possible_artifact.is_some());
+        assert!(next.peaks[1].possible_artifact.is_none());
+        assert!(render_text(&next).contains("tracks LO"));
+        let mut both = make(50e3, &[(50, -50.0), (200, -40.0), (250, -30.0)]);
+        flag_tracking(&mut both, &old);
+        assert!(both.peaks.iter().all(|p| p.possible_artifact.is_none()));
+    }
+
+    #[test]
+    fn flagged_pair_from_san_jose_sweeps() {
+        // z388 and g388 in analysis/2026-12-13-1851-san-jose/{sweeps,peaks}.csv.
+        // Replay peak measurements, without requiring hardware or stored IQ.
+        let measured = |center: f64, freq: f64, width: f64, passes| {
+            let mut summary = summarize(&[], [center - 600_000.0, center + 600_000.0], 9.0, 20, 0);
+            summary.rbw_hz = 610.0;
+            summary.passes = passes;
+            summary.total_peaks = 1;
+            summary.returned_peaks = 1;
+            summary.peaks.push(SweepPeak {
+                center_hz: Some(center),
+                freq_hz: freq,
+                width_hz: width,
+                duty: 1.0,
+                peak_db: 0.0,
+                avg_db: 0.0,
+                level_dbfs: 0.0,
+                bursty: false,
+                possible_artifact: None,
+            });
+            summary
+        };
+        let prior = measured(388_200_000.0, 388_192_584.0, 45_776.0, 12);
+        let mut current = measured(388_375_000.0, 388_367_612.0, 25_635.0, 10);
+        let store = crate::decoder_store::DecoderStore::new();
+        store.apply(
+            "analysis",
+            json!({"id":"z388","tool":"sweep","complete":true,"result":prior}),
+        );
+        let record = store.latest_analysis("sweep").unwrap();
+        flag_tracking(&mut current, &record.data);
+        let hit = current.peaks[0].possible_artifact.as_ref().unwrap();
+        assert_eq!(hit.reference_id, "z388");
+        assert_eq!(hit.offset_error_hz, 28.0);
     }
 
     #[test]

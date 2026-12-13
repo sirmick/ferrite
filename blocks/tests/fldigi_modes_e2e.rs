@@ -121,6 +121,10 @@ fn decode(make: impl FnOnce() -> Box<dyn Block>, base: &str) -> String {
 /// The fixture through the RX chain, tuned onto the pinned carrier —
 /// the audio a preset's fldigi block sees.
 fn chain_audio(base: &str) -> Vec<f32> {
+    chain_audio_with_polarity(base, false)
+}
+
+fn chain_audio_with_polarity(base: &str, inverted: bool) -> Vec<f32> {
     let rel = format!("sigidwiki/8000_mono/{base}.wav");
     assert!(
         sample_path(&rel).exists(),
@@ -154,7 +158,16 @@ fn chain_audio(base: &str) -> Vec<f32> {
 
     let mut ch = Channelizer::new(ChannelizerParams::new(IQ_RATE, shift_hz, A_RATE)).unwrap();
     init_at(&mut ch, IQ_RATE);
-    let chan = pump_iq_to_iq(&mut ch, &iq);
+    let mut chan = pump_iq_to_iq(&mut ch, &iq);
+    if inverted {
+        // Reflect the complex spectrum about the tuned carrier. The same
+        // USB demod now produces the tones in the opposite order.
+        for (i, z) in chan.iter_mut().enumerate() {
+            let phase =
+                std::f64::consts::TAU * 2.0 * f64::from(FLDIGI_RX_FREQ_HZ) * i as f64 / A_RATE;
+            *z = z.conj() * num_complex::Complex32::from_polar(1.0, phase as f32);
+        }
+    }
 
     let mut sdem = SsbDemod::new(SsbDemodParams {
         sample_rate_hz: A_RATE as f32,
@@ -275,25 +288,25 @@ fn mt63_demod_decodes_full_chain() {
 
 #[test]
 fn dominoex_demod_decodes_full_chain() {
-    // DominoEX is sideband-sensitive — `reverse` is a real signal
-    // property (kept as a typed knob), not a tuning crutch.
-    assert_pangram(
-        &decode(
-            || {
-                Box::new(
-                    DominoexDemod::new(DominoexDemodParams {
-                        speed: 16.0,
-                        afc: true,
-                        rx_freq_hz: 0.0,
-                        reverse: true,
-                    })
-                    .unwrap(),
-                )
-            },
-            "DominoEX_16Bd",
-        ),
-        "DominoexDemod",
-    );
+    let _g = fldigi_guard();
+    for reverse in [false, true] {
+        let audio = chain_audio_with_polarity("DominoEX_16Bd", reverse);
+        let make = |polarity| {
+            Box::new(
+                DominoexDemod::new(DominoexDemodParams {
+                    speed: 16.0,
+                    afc: true,
+                    rx_freq_hz: 0.0,
+                    reverse: polarity,
+                })
+                .unwrap(),
+            )
+        };
+        assert_pangram(&feed(make(reverse), &audio), "DominoexDemod");
+        assert!(!feed(make(!reverse), &audio)
+            .to_uppercase()
+            .contains("QUICK BROWN FOX"));
+    }
 }
 
 /// The clip's tone pair sits at 1904/2104 Hz (centre 2004 Hz); like
@@ -398,7 +411,7 @@ fn modem_swap_leaves_the_new_modem_decoding() {
     let mut old: Box<dyn Block> = Box::new(
         DominoexDemod::new(DominoexDemodParams {
             speed: 16.0,
-            reverse: true,
+            reverse: false,
             ..Default::default()
         })
         .unwrap(),

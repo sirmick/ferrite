@@ -54,8 +54,10 @@ pub fn parse_wav_header<R: Read + Seek>(r: &mut R) -> Result<WavInfo> {
                 if sz < 16 {
                     bail!("WAV: short fmt chunk ({sz} bytes)");
                 }
-                let mut fmt = vec![0u8; sz as usize];
+                let mut fmt = [0u8; 16];
                 r.read_exact(&mut fmt).context("read fmt chunk")?;
+                // Skip extensions and RIFF padding without allocating an untrusted chunk size.
+                r.seek(SeekFrom::Current(i64::from(sz - 16) + i64::from(sz % 2)))?;
                 let format_tag = u16::from_le_bytes([fmt[0], fmt[1]]);
                 let channels = u16::from_le_bytes([fmt[2], fmt[3]]);
                 let rate_hz = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);

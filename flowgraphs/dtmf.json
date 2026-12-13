@@ -1,0 +1,156 @@
+{
+  "$schema": "https://ferrite.example/flowgraph-v1.json",
+  "name": "dtmf",
+  "category": "Tones",
+  "label": "DTMF on narrow FM",
+  "description": "Detect keypad tone pairs on an analog FM channel. Reports each released digit with its start time and duration.",
+  "ai_notes": "Tune the FM carrier directly. Use on a test transmission or amateur repeater. The decoder takes discriminator audio before speaker processing, resampled to 8 kHz. Read dtmf events (digit, t_ms, duration_ms). The 25 ms analysis blocks need two consecutive blocks for a press. A held key reports on release. Speech can imitate tones, so verify both lines in a spectrogram.",
+  "signal_wiki_url": "https://www.sigidwiki.com/wiki/Dual_Tone_Multi_Frequency_%28DTMF%29",
+  "signal_wiki_image": "samples/sigidwiki/images/ferrite-dtmf.png",
+  "environments": [
+    "node",
+    "browser"
+  ],
+  "blocks": {
+    "src": {
+      "type": "Source",
+      "placement": "node",
+      "params": {
+        "sample_rate_hz": 2400000.0,
+        "bandwidth_hz": 2000000.0
+      }
+    },
+    "chan": {
+      "type": "Channelizer",
+      "placement": "node",
+      "params": {
+        "input_rate_hz": 2400000.0,
+        "output_rate_hz": 25000.0
+      }
+    },
+    "tee": {
+      "type": "TeeIqF32",
+      "placement": "node"
+    },
+    "fft": {
+      "type": "FFT",
+      "placement": "node",
+      "params": {
+        "size": 16384,
+        "window": "hann",
+        "max_frames_per_second": 30
+      }
+    },
+    "logmag": {
+      "type": "LogMagU8",
+      "placement": "node",
+      "params": {
+        "size": 16384,
+        "alpha": 0.3
+      }
+    },
+    "demod": {
+      "type": "FmDemod",
+      "placement": "node",
+      "params": {
+        "sample_rate_hz": 25000,
+        "max_deviation_hz": 5000
+      }
+    },
+    "audio_tee": {
+      "type": "TeeRealF32",
+      "placement": "node"
+    },
+    "resamp": {
+      "type": "RealF32Resamp",
+      "placement": "node",
+      "params": {
+        "output_rate_hz": 8000,
+        "stopband_db": 60.0
+      }
+    },
+    "audio_resamp": {
+      "type": "RealF32Resamp",
+      "placement_role": "audio",
+      "placement": "browser",
+      "when": {
+        "audio": true
+      },
+      "params": {
+        "output_rate_hz": 48000.0,
+        "stopband_db": 60.0
+      }
+    },
+    "audio": {
+      "type": "AudioSink",
+      "placement": "browser",
+      "when": {
+        "audio": true
+      },
+      "params": {
+        "buffer_samples": 8192
+      }
+    },
+    "dtmf": {
+      "type": "DtmfDecoder",
+      "placement": "node",
+      "params": {
+        "sample_rate_hz": 8000.0,
+        "block_size": 200,
+        "hold_ms": 40,
+        "off_ms": 40,
+        "dominance": 4.0
+      }
+    }
+  },
+  "wires": [
+    [
+      "src.out",
+      "tee.in"
+    ],
+    [
+      "tee.out0",
+      "chan.in"
+    ],
+    [
+      "tee.out1",
+      "fft.in"
+    ],
+    [
+      "chan.out",
+      "demod.in"
+    ],
+    [
+      "fft.out",
+      "logmag.in"
+    ],
+    [
+      "logmag.out",
+      "ui:fft"
+    ],
+    [
+      "demod.out",
+      "audio_tee.in"
+    ],
+    [
+      "audio_tee.out0",
+      "resamp.in"
+    ],
+    [
+      "resamp.out",
+      "dtmf.in"
+    ],
+    [
+      "dtmf.out",
+      "ui:dtmf"
+    ],
+    [
+      "audio_tee.out1",
+      "audio_resamp.in"
+    ],
+    [
+      "audio_resamp.out",
+      "audio.in"
+    ]
+  ]
+}

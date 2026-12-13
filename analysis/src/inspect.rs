@@ -92,6 +92,10 @@ pub struct Features {
     pub tones: Vec<Tone>,
     /// Two lines taking turns: their spacing, Hz.
     pub fsk_shift_hz: Option<f64>,
+    /// Arithmetic midpoint, unaffected by unequal mark and space duty.
+    pub fsk_center_hz: Option<f64>,
+    /// Closest supported RTTY symbol rate when crossing timing agrees.
+    pub fsk_baud: Option<f64>,
     pub keyed: bool,
     pub duty: f32,
     /// Envelope p90 − p10, dB.
@@ -159,6 +163,69 @@ fn median(v: &mut [f64]) -> Option<f64> {
     }
     v.sort_by(f64::total_cmp);
     Some(v[v.len() / 2])
+}
+
+/// Estimate the symbol period from runs between mark/space crossings.
+/// A smoothed phase discriminator avoids counting a noisy midpoint as
+/// multiple transitions. Require repeated one-symbol runs and integer
+/// multiples. A sparse or irregular pair should yield no rate.
+fn fsk_baud(sl: &Slice, midpoint: f64, shift: f64) -> Option<f64> {
+    if !(120.0..=950.0).contains(&shift) || sl.rate_hz < 250.0 {
+        return None;
+    }
+    let window = (sl.rate_hz * 0.003).round().max(1.0) as usize;
+    let mut state = 0;
+    let mut last = None;
+    let mut intervals = Vec::new();
+    let phases = sl.samples.windows(2).map(|p| p[1] * p[0].conj());
+    let mut delta = Complex::new(0.0, 0.0);
+    for (i, v) in phases.enumerate() {
+        delta += v;
+        if (i + 1) % window != 0 {
+            continue;
+        }
+        let offset =
+            f64::from(delta.arg()) * sl.rate_hz / std::f64::consts::TAU + sl.center_hz - midpoint;
+        delta = Complex::new(0.0, 0.0);
+        if offset.abs() < 0.2 * shift || offset.abs() > shift {
+            continue;
+        }
+        let sign = if offset > 0.0 { 1 } else { -1 };
+        if state != sign {
+            if let Some(before) = last {
+                let dt = (i - before) as f64 / sl.rate_hz;
+                if (0.006..0.15).contains(&dt) {
+                    intervals.push(dt);
+                }
+            }
+            state = sign;
+            last = Some(i);
+        }
+    }
+    if intervals.len() < 12 {
+        return None;
+    }
+    let mut best = None;
+    let mut best_score = 0.0;
+    for rate in [45.45, 50.0, 75.0, 100.0] {
+        let mut singles = 0;
+        let mut score = 0.0;
+        for &dt in &intervals {
+            let symbols = dt * rate;
+            let nearest = symbols.round().max(1.0);
+            let error = (symbols - nearest).abs();
+            if nearest == 1.0 && error < 0.22 {
+                singles += 1;
+            }
+            score += (1.0 - error / 0.35).max(0.0);
+        }
+        score /= intervals.len() as f64;
+        if singles >= 4 && score > 0.54 && score > best_score {
+            best = Some(rate);
+            best_score = score;
+        }
+    }
+    best
 }
 
 /// Characterise the signal at `p.freq_hz`. `open` yields a fresh reader
@@ -391,6 +458,8 @@ pub fn inspect<R: Read>(
     let exclusive_frac = exclusive as f32 / n_on;
     let fsk_shift_hz = (taking_turns.len() == 2 && exclusive_frac >= 0.45)
         .then(|| (taking_turns[0].freq_hz - taking_turns[1].freq_hz).abs());
+    let fsk_center_hz =
+        fsk_shift_hz.map(|_| (taking_turns[0].freq_hz + taking_turns[1].freq_hz) / 2.0);
     let mfsk = taking_turns.len() >= 3 && exclusive_frac >= 0.45;
 
     // ── pass 2: the occupied region's envelope ─────────────────────────
@@ -500,6 +569,10 @@ pub fn inspect<R: Read>(
         res_hz: res,
         tones,
         fsk_shift_hz,
+        fsk_center_hz,
+        fsk_baud: fsk_center_hz
+            .zip(fsk_shift_hz)
+            .and_then(|(mid, shift)| fsk_baud(&narrow, mid, shift)),
         keyed: env.keyed,
         duty: env.duty,
         swing_db: env.swing_db,
@@ -549,6 +622,9 @@ fn hint(f: &Features, mfsk: bool) -> String {
     h.push(format!("{} wide", hz(f.occupied_hz)));
     if let Some(s) = f.fsk_shift_hz {
         h.push(format!("2-FSK, shift {}", hz(s)));
+        if let Some(rate) = f.fsk_baud {
+            h.push(format!("timing near {rate} baud"));
+        }
     } else if mfsk {
         h.push(format!("MFSK ({} tones taking turns)", f.tones.len()));
     } else if f.tones.len() == 1 && f.occupied_hz <= 4.0 * f.res_hz {
@@ -668,6 +744,8 @@ mod tests {
         );
         assert!(f.snr_db > 30.0);
         assert!(f.constant_envelope, "{:?}", f.envelope_cv);
+        assert!((f.fsk_center_hz.unwrap() - CENTER - 3_000.0).abs() < 10.0);
+        assert_eq!(f.fsk_baud, Some(45.45));
         assert!(f.hint.contains("2-FSK"), "{}", f.hint);
     }
 

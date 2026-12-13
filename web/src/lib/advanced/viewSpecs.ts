@@ -74,6 +74,7 @@ export const VIEW_SPECS: ViewSpec[] = [
   // pager / NWR / rtl_433 presets (which also have an AudioSink, for
   // listening) show their decodes rather than the voice Transcript.
   journal('pager', 'Pager'),
+  journal('dtmf', 'DTMF'),
   // EAS / SAME alerts ride a voice channel (NOAA Weather Radio): the
   // alert log is a side-pane companion, leaving the main pane to the
   // voice Transcript.

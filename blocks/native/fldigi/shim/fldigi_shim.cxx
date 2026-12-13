@@ -503,6 +503,9 @@ void fldigi_modem_set_param(fldigi_modem *h, const char *key, double v) {
 		// USB=true, so its Reverse() == effective polarity. Driving it
 		// here is exactly what fldigi's UI Rev button does.
 		if (wf) wf->Reverse(v != 0.0);
+		// DominoEX uses the modem's cached polarity between restarts.
+		// The waterfall alone only updates modems that poll it on RX.
+		if (h->br.m) h->br.m->set_reverse(v != 0.0);
 	}
 	else if (k == "afc")          progStatus.afconoff      = (v != 0.0);
 	else if (k == "rx_freq_hz") {

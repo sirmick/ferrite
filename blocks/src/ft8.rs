@@ -76,11 +76,8 @@ impl Ft8Mode {
             Ft8Mode::Ft4 => 7_500,
         }
     }
-    /// Length of the actual transmission window inside a slot, in
-    /// milliseconds. FT8: 79 symbols × 160 ms = 12.64 s. FT4: 153
-    /// symbols × 48 ms ≈ 7.34 s. Audio after this point in each slot
-    /// is dead air (TX guard) — we stop feeding the monitor and drop
-    /// samples until the next slot starts.
+    /// Nominal transmission lengths from the vendored constants. FT8 has
+    /// 79 symbols at 160 ms and FT4 has 105 at 48 ms, including the ramps.
     fn active_ms(self) -> u64 {
         match self {
             Ft8Mode::Ft8 => 12_640,
@@ -261,12 +258,8 @@ impl Ft8Demod {
         let Some(mon) = self.monitor.as_mut() else {
             return 0;
         };
-        // Diagnostic: how full is the waterfall at decode time? An
-        // aligned FT8 slot fills 79 blocks; FT4 fills 158. If this
-        // logs as ~5 the audio chain isn't actually feeding samples
-        // during the active window. If it's `max_blocks`-saturated
-        // (~93 for FT8) the monitor wrapped and we're decoding the
-        // *previous* slot's leftovers.
+        // Expect roughly 79 FT8 or 105 FT4 blocks, plus any chunk
+        // crossing the cutoff. blocks_max is capacity for a full slot.
         let blocks_filled = mon.blocks_filled();
         let blocks_max = mon.blocks_max();
         let (messages, candidates) = mon.decode_slot_counted(self.params.max_candidates as usize);
@@ -617,6 +610,34 @@ mod tests {
             (Some("K1ABC"), Some("W9XYZ"), None)
         );
         assert_eq!(parse_ft8(""), (None, None, None));
+    }
+
+    #[test]
+    fn ft4_decodes_known_message_inside_active_window() {
+        use ferrite_ft8::{Monitor, MonitorConfig};
+        // Vendored ftx_message_encode("CQ K1ABC FN42") then ft4_encode.
+        // Continuous-phase FSK, one 576-sample block per symbol at 12 kHz.
+        let tones = b"001321033112330313110222113111302210231223312331210203121200233032123101212323023000120100233321133032010";
+        let mut mon = Monitor::new(&MonitorConfig::ft4_default()).unwrap();
+        assert_eq!(Ft8Mode::Ft4.slot_ms(), 7500);
+        assert_eq!(mon.block_size(), 576);
+        assert_eq!(
+            tones.len() * 48,
+            usize::try_from(Ft8Mode::Ft4.active_ms()).unwrap()
+        );
+        for &tone in tones {
+            let cycles = 60.0 + f32::from(tone - b'0');
+            let audio: Vec<_> = (0..576u16)
+                .map(|i| (std::f32::consts::TAU * cycles * f32::from(i) / 576.0).sin())
+                .collect();
+            mon.process_block(&audio).unwrap();
+        }
+        assert!(mon
+            .decode_slot(40)
+            .iter()
+            .any(|d| d.text == "CQ K1ABC FN42"));
+        mon.reset();
+        assert_eq!(mon.blocks_filled(), 0);
     }
 
     #[test]

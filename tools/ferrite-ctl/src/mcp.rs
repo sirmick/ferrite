@@ -937,6 +937,9 @@ pub struct InspectArgs {
     /// Measure an existing snapshot (`snapshot` id) instead of tuning.
     #[serde(default)]
     pub snapshot: Option<String>,
+    /// Try up to three CW/RTTY candidates offline on the same IQ. Results are unverified.
+    #[serde(default)]
+    pub try_decode: bool,
     /// Take the radio from the spectrum analyzer.
     #[serde(default)]
     pub force: bool,
@@ -1162,6 +1165,9 @@ pub struct DecodesArgs {
     /// you saw).
     #[serde(default)]
     pub since_seq: Option<u64>,
+    /// Inclusive upper bound on recent records. Pair with listen's since_seq.
+    #[serde(default)]
+    pub through_seq: Option<u64>,
     /// With `kind`: only records whose JSON contains this text
     /// (case-insensitive) — `"engine 34"`, `"SJFD"`, `"veterans"`.
     #[serde(default)]
@@ -1186,6 +1192,9 @@ fn filter_recent(kind: &mut Value, args: &DecodesArgs) {
             && args
                 .since_seq
                 .is_none_or(|s| r["seq"].as_u64().is_some_and(|x| x > s))
+            && args
+                .through_seq
+                .is_none_or(|s| r["seq"].as_u64().is_some_and(|x| x <= s))
             && q.as_ref()
                 .is_none_or(|q| r["data"].to_string().to_lowercase().contains(q))
     });
@@ -1902,7 +1911,7 @@ impl FerriteServer {
                 "/api/inspect",
                 json!({
                     "emitter_id": args.emitter_id, "freq_hz": args.freq_hz,
-                    "width_hz": args.width_hz, "secs": secs, "snapshot": args.snapshot,
+                    "width_hz": args.width_hz, "secs": secs, "snapshot": args.snapshot, "try_decode":args.try_decode,
                     "force": args.force, "restore": args.restore,
                 }),
                 "inspect",
@@ -3060,7 +3069,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Spectrum analyzer: sweep the radio across ANY range (wider than one span — it retunes in ~7.6 MHz steps, ~55 ms each) and get a summary instead of raw bins: `{range_hz, rbw_hz, steps, passes, floor_dbfs, floor_range_dbfs, peaks:[{freq_hz, level_dbfs, peak_db, avg_db, width_hz, duty, bursty}], profile:[[freq_hz, maxhold_dbfs]], front_end:[{lo_hz, hi_hz, antenna, gain_db}], complete, text}`. Each step is measured on the station profile's antenna / gain for its band (see `station`) — so an HF sweep uses the HF antenna without you setting it; `antenna` / `gain_db` override for the whole sweep, `station:false` ignores the profile. `front_end` says what measured which range. `peak_db`/`avg_db` are over the *local* (per-step) floor and `width_hz` is the occupied span above the threshold, so the radio's gain-band steps don't read as signals; `floor_range_dbfs` shows that spread. Use `passes` ≥ 3 to catch intermittent transmitters (max-hold) and get `duty`/`bursty`. This takes the radio: if a receiver preset is running it answers 409 RADIO_BUSY unless `force=true`; pass `restore=true` to put the receiver back after. The sweep is visible in the UI (Spectrum tool) and the summary lands in the AI panel. Then `tune(freq_hz)` (force if the analyzer is still up) or `spectrum` for a few-Hz look inside the span."
+        description = "Spectrum analyzer: sweep the radio across ANY range (wider than one span — it retunes in ~7.6 MHz steps, ~55 ms each) and get a summary instead of raw bins: `{range_hz, rbw_hz, steps, passes, floor_dbfs, floor_range_dbfs, total_peaks, returned_peaks, truncated, peaks:[{freq_hz, center_hz, level_dbfs, peak_db, avg_db, width_hz, duty, bursty, possible_artifact?}], profile:[[freq_hz, maxhold_dbfs]], front_end:[{lo_hz, hi_hz, antenna, gain_db}], complete, text}`. If truncated, raise max_peaks or narrow the range. Repeat an overlapping sweep within five minutes at the same RBW with a shifted center and multiple passes. A possible_artifact warning means a persistent peak followed the receiver tuning. Each step is measured on the station profile's antenna / gain for its band (see `station`) — so an HF sweep uses the HF antenna without you setting it; `antenna` / `gain_db` override for the whole sweep, `station:false` ignores the profile. `front_end` says what measured which range. `peak_db`/`avg_db` are over the *local* (per-step) floor and `width_hz` is the occupied span above the threshold, so the radio's gain-band steps don't read as signals; `floor_range_dbfs` shows that spread. Use `passes` ≥ 3 to catch intermittent transmitters (max-hold) and get `duty`/`bursty`. This takes the radio: if a receiver preset is running it answers 409 RADIO_BUSY unless `force=true`; pass `restore=true` to restore the receiver and its running or stopped state after success, failure or client cancellation. Concurrent sweeps return RADIO_BUSY. The sweep is visible in the UI (Spectrum tool) and the summary lands in the AI panel. Then `tune(freq_hz)` (force if the analyzer is still up) or `spectrum` for a few-Hz look inside the span."
     )]
     async fn sweep(
         &self,
@@ -3080,7 +3089,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Characterise ONE signal — the step between finding it (`sweep` / `emitters`) and naming it. Points the receiver at `emitter_id` (or `freq_hz`), records `secs` of IQ (default 3), and measures what an operator reads off a waterfall: refined centre (`freq_hz`, `offset_hz`), 99 % occupied width, peak / power / floor / SNR, distinct spectral lines (`tones`, with how often each dominates) → `fsk_shift_hz` when two take turns (MFSK when more), keying (`keyed`, `duty`, `bursts` count / on-ms / gap / regular `period_s`), envelope periodicity (`envelope_period_s` — catches fast pulse trains), `envelope_cv` / `constant_envelope` (FM / FSK / PSK flat vs AM / SSB / OFDM / noise), and a one-line `hint`. Returns the spectrogram of the span as an IMAGE (time runs down, frequency left → right) — look at it. The result is an `analysis` card in the AI panel and its headline is stored on the emitter (`emitters` shows `inspect`). Lease like `tune`: while the spectrum analyzer runs it's `RADIO_BUSY` unless `force`; `restore:true` goes back to the sweep after. Then: `sigwiki_identify` with the measured width / shift / keying, a decoder preset + `await_events` if it's a known mode, and `label_emitter` with the features as evidence."
+        description = "Characterise ONE signal. For narrow CW or FSK, pass width_hz and try_decode=true to replay matched presets on one snapshot. Treat word groups as tentative. This is the step between finding it (`sweep` / `emitters`) and naming it. Points the receiver at `emitter_id` (or `freq_hz`), records `secs` of IQ (default 3), and measures what an operator reads off a waterfall: refined centre (`freq_hz`, `offset_hz`), 99 % occupied width, peak / power / floor / SNR, distinct spectral lines (`tones`, with how often each dominates) → `fsk_shift_hz` when two take turns (MFSK when more), keying (`keyed`, `duty`, `bursts` count / on-ms / gap / regular `period_s`), envelope periodicity (`envelope_period_s` — catches fast pulse trains), `envelope_cv` / `constant_envelope` (FM / FSK / PSK flat vs AM / SSB / OFDM / noise), and a one-line `hint`. Returns the spectrogram of the span as an IMAGE (time runs down, frequency left → right) — look at it. The result is an `analysis` card in the AI panel and its headline is stored on the emitter (`emitters` shows `inspect`). Lease like `tune`: while the spectrum analyzer runs it's `RADIO_BUSY` unless `force`; `restore:true` goes back to the sweep after. Then: `sigwiki_identify` with the measured width / shift / keying, a decoder preset + `await_events` if it's a known mode, and `label_emitter` with the features as evidence."
     )]
     async fn inspect(
         &self,
@@ -3120,7 +3129,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Listen at a frequency with a decoder, in one call: loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (give the dial as `freq_hz`, or — for the SSB data modes — the signal's RF centre as `carrier_hz` and the dial is derived from the decoder's `rx_freq_hz`; overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Proof in one call: `capture_out` records the channel IQ for the whole window (reply's `capture` has path + sidecar), `until` stops early after N decodes — so the decodes returned are exactly what that capture contains. Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
+        description = "Listen at a frequency with a decoder. Counts are events, not verified messages. If decodes.truncated, call decodes(kind, since_seq, through_seq, limit=0) using the returned bounds while records are retained. This tool loads `preset` (if it changes), sets antenna / gain / AGC from the station profile's row for the frequency (give the dial as `freq_hz`, or — for the SSB data modes — the signal's RF centre as `carrier_hz` and the dial is derived from the decoder's `rx_freq_hz`; overrides: `antenna`, `gain_db`, `agc`; `station:false` skips the profile), tunes, starts. With `secs`, it then listens and reports `{decodes:{count, by_kind, recent:[{kind, seq, at_ms, data}]}, health:{block_id: {...}}, verdict, readback}` — `health` is what each decoder saw over the window (input level, sync / candidate / pulse counts, decodes; `_cum` counters as deltas) and `verdict` says which case you're in: decoding, nothing above the floor, a signal the decoder can't sync, or syncs that never decode (e.g. a DMR control channel: dsd-fme syncs, CSBKs, and the network's `system` identity, but no calls). FT8 needs `secs` ≥ 16 (one slot). Proof in one call: `capture_out` records the channel IQ for the whole window (reply's `capture` has path + sidecar), `until` stops early after N decodes — so the decodes returned are exactly what that capture contains. Use instead of load_preset + set_block_param + tune + start + await_events. While the spectrum analyzer holds the radio: 409 RADIO_BUSY unless `force`."
     )]
     async fn listen(
         &self,
@@ -3130,7 +3139,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Trunk following — a radio-owning mode like the spectrum analyzer: the radio takes a full 9.6 MS/s window over a P25 trunked system and its control channel is decoded natively. `action:\"start\"` with `cc_hz` (the control channel) and `center_hz` (the window's LO; voice channels must fall within ±3.8 MHz of it — default 1 MHz below the CC) enters it, using the station profile's antenna / gain for the CC (overrides: `antenna`, `gain_db`); a running receiver needs `force`. `action:\"status\"` (default) returns `{active, cc_hz, center_hz, window_hz, system:{wacn, sysid, nac, rfss, site}, idens:[channel plan], sites:[adjacent / secondary CCs], calls:[in progress: tg, src, freq_hz, slot (Phase II, 0-based), enc, in_window], recent_calls:[ended, with duration_s], talkgroups:[{tg, calls, airtime_s, enc}]}`. `action:\"stop\"` leaves and restores the receiver preset and source. `action:\"systems\"` lists the trunked-system directory (the operator's RadioReference exports): per system `{sid, p25, followable, bound, talkgroups, agencies, sites:[{name, county, lat, lon, control_hz}]}`; `start` with `site` (a site name substring, plus `system` = sid if ambiguous) follows that site — its listed control channels (the follower hunts to the live one) and a window over its voice channels. Talkgroup / site names on records (`tg_name`, `tg_group`, `site_name`) come from the system whose control channel is followed (`status.directory`). Priority: call / end records carry `tier` (0 emergency, 1, 2, 3 = all else) or `lockout:true`; a better tier interrupts the call playing. Transcripts: every recorded clear call is transcribed whole by the daemon (Parakeet, when the sidecar's offline model is provisioned) into the `trunk_text` kind — `decodes(kind=\"trunk_text\")` → `{file, tg, tg_name, tg_group, tier, started_ms, duration_s, text, segments}`, a second or so after each call ends; overlapping calls are transcribed separately. The rules are the follower block's params — `param trunk priority_1=<regex> priority_2=<regex> lockout=<regex> play_tier3=false` (case-insensitive, matched against alpha tag | description | tag | agency; defaults: priority_1 `dispatch`, priority_2 ems/fire/police/sheriff/law/medical/hospital/ambulance/rescue). While active, `tune` / `listen` answer 409 RADIO_BUSY unless forced. Voice: every clear grant inside the window is followed (a DDC + dsd-fme helper per carrier, up to `max_carriers`, Phase II slots routed to their calls); its speech plays on the operator's audio and is saved per call — `recent_calls[].path` (WAV, 8 kHz) and `voiced_s`. `voice:false` = metadata only. Encrypted calls are flagged `enc` and never decoded. Live call records also stream on the `trunk` store kind (`await_events(kind=\"trunk\")`)."
+        description = "Trunk following. Status includes health.control (locked, acquiring, hunting, lost, pending, stale, inactive or stopped), last_valid_age_s, valid/bad control blocks, skipped-call counters and health.workers (disabled, idle, running or degraded). Locked with zero calls can be quiet. A radio-owning mode like the spectrum analyzer: the radio takes a full 9.6 MS/s window over a P25 trunked system and its control channel is decoded natively. `action:\"start\"` with `cc_hz` (the control channel) and `center_hz` (the window's LO; voice channels must fall within ±3.8 MHz of it — default 1 MHz below the CC) enters it, using the station profile's antenna / gain for the CC (overrides: `antenna`, `gain_db`); a running receiver needs `force`. `action:\"status\"` (default) returns `{active, cc_hz, center_hz, window_hz, system:{wacn, sysid, nac, rfss, site}, idens:[channel plan], sites:[adjacent / secondary CCs], calls:[in progress: tg, src, freq_hz, slot (Phase II, 0-based), enc, in_window], recent_calls:[ended, with duration_s], talkgroups:[{tg, calls, airtime_s, enc}]}`. `action:\"stop\"` leaves and restores the receiver preset and source. `action:\"systems\"` lists the trunked-system directory (the operator's RadioReference exports): per system `{sid, p25, followable, bound, talkgroups, agencies, sites:[{name, county, lat, lon, control_hz}]}`; `start` with `site` (a site name substring, plus `system` = sid if ambiguous) follows that site — its listed control channels (the follower hunts to the live one) and a window over its voice channels. Talkgroup / site names on records (`tg_name`, `tg_group`, `site_name`) come from the system whose control channel is followed (`status.directory`). Priority: call / end records carry `tier` (0 emergency, 1, 2, 3 = all else) or `lockout:true`; a better tier interrupts the call playing. Transcripts: every recorded clear call is transcribed whole by the daemon (Parakeet, when the sidecar's offline model is provisioned) into the `trunk_text` kind — `decodes(kind=\"trunk_text\")` → `{file, tg, tg_name, tg_group, tier, started_ms, duration_s, text, segments}`, a second or so after each call ends; overlapping calls are transcribed separately. The rules are the follower block's params — `param trunk priority_1=<regex> priority_2=<regex> lockout=<regex> play_tier3=false` (case-insensitive, matched against alpha tag | description | tag | agency; defaults: priority_1 `dispatch`, priority_2 ems/fire/police/sheriff/law/medical/hospital/ambulance/rescue). While active, `tune` / `listen` answer 409 RADIO_BUSY unless forced. Voice: every clear grant inside the window is followed (a DDC + dsd-fme helper per carrier, up to `max_carriers`, Phase II slots routed to their calls); its speech plays on the operator's audio and is saved per call — `recent_calls[].path` (WAV, 8 kHz) and `voiced_s`. `voice:false` = metadata only. Encrypted calls are flagged `enc` and never decoded. Live call records also stream on the `trunk` store kind (`await_events(kind=\"trunk\")`)."
     )]
     async fn trunk(
         &self,
@@ -3160,7 +3169,7 @@ impl FerriteServer {
     }
 
     #[tool(
-        description = "Structured decoder output from the server-side DecoderStore — the single home for every event-emitting demod (APRS, ADS-B, AIS, FT8, WSPR, pager, transcribe, signals, RDS, …). With `kind` returns that kind as `{recent:[…], current:{…}, total, matched, returned, truncated}`: `recent` is a time-ordered append log — the newest `limit` (default 100; 0 = all) of those matching `since_ms` / `since_seq` / `query` (case-insensitive text match, e.g. `kind='trunk_text', query='engine 34'`), so long logs like `trunk_text` are read in pages rather than all at once; (ft8/wspr/pager/transcribe/…); `current` is a keyed table (adsb by icao, aprs by call, ais by mmsi) or the single latest snapshot (signals/rds/rssi). Omit `kind` for the whole store `{seq, kinds:{…}}`. This is the same structured state the advanced UI views paint — captured server-side, so it works headless. Records carry `{seq, epoch, at_ms, key?, data, ctx?}`: `data` is the decoder's JSON (pager/EAS/AIS add parsed fields — address/capcode + message, SAME event + locations, mmsi + position + name — next to the raw `text`), `ctx` is where the radio was listening (`listen_hz`, `lo_hz`, `preset`). Also reads bookkeeping kinds: `jobs` (captures), `activity`, `health`. Driver/decoder warnings live in `status().health.warnings`."
+        description = "Structured decoder output from the server-side DecoderStore — the single home for every event-emitting demod (APRS, ADS-B, AIS, FT8, WSPR, pager, transcribe, signals, RDS, …). With `kind` returns that kind as `{recent:[…], current:{…}, total, matched, returned, truncated}`: `recent` is a time-ordered append log — the newest `limit` (default 100; 0 = all) of those matching `since_ms` / `since_seq` / `through_seq` / `query` (case-insensitive text match, e.g. `kind='trunk_text', query='engine 34'`), so long logs like `trunk_text` are read in pages rather than all at once; (ft8/wspr/pager/transcribe/…); `current` is a keyed table (adsb by icao, aprs by call, ais by mmsi) or the single latest snapshot (signals/rds/rssi). Omit `kind` for the whole store `{seq, kinds:{…}}`. This is the same structured state the advanced UI views paint — captured server-side, so it works headless. Records carry `{seq, epoch, at_ms, key?, data, ctx?}`: `data` is the decoder's JSON (pager/EAS/AIS add parsed fields — address/capcode + message, SAME event + locations, mmsi + position + name — next to the raw `text`), `ctx` is where the radio was listening (`listen_hz`, `lo_hz`, `preset`). Also reads bookkeeping kinds: `jobs` (captures), `activity`, `health`. Driver/decoder warnings live in `status().health.warnings`."
     )]
     async fn decodes(
         &self,
@@ -3487,7 +3496,7 @@ Change the graph
 - `flowdiag` — per-block throughput and ring fill: are samples actually moving?
 
 Record and replay
-- `start_capture_iq` / `start_capture_fft` / `start_capture_audio` — live-tee recordings; wait with `await_events(kind="jobs/<job_id>")`.
+- `start_capture_iq` / `start_capture_fft` / `start_capture_audio` — live-tee recordings; phase is preparing until recording starts. Wait for completion with `await_events(kind="jobs/<job_id>", include_retained=true, filter={"status":["done","failed","interrupted"]})`.
 - `list_captures` → `replay_capture` — run the full chain on a recorded fixture (deterministic; no SDR).
 
 Conversation
@@ -3615,5 +3624,25 @@ mod await_tests {
         let flat = flatten_record(&log, true);
         assert_eq!(flat["message"], "m");
         assert_eq!(flat["retained"], true);
+    }
+}
+
+#[cfg(test)]
+mod listen_window_tests {
+    use super::*;
+    #[test]
+    fn reads_only_retained_events_inside_listen_bounds() {
+        let mut kind = json!({"recent":[{"seq":10},{"seq":11},{"seq":12},{"seq":13}]});
+        filter_recent(
+            &mut kind,
+            &DecodesArgs {
+                since_seq: Some(10),
+                through_seq: Some(12),
+                limit: Some(0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(kind["recent"], json!([{"seq":11},{"seq":12}]));
+        assert_eq!(kind["truncated"], false);
     }
 }

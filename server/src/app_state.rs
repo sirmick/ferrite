@@ -150,6 +150,7 @@ struct Inner {
     /// B's. Held across the whole body; never taken by anything the
     /// body calls, so it can't deadlock.
     patch_gate: Mutex<()>,
+    sweep_gate: Mutex<()>,
     /// Runtime profile (audio toggle, demod placement override) applied
     /// to the composed doc before [`split_for_environment`] runs. Lives
     /// here so every compose call site picks up the current value
@@ -237,6 +238,7 @@ impl AppState {
                 loaded_slug: std::sync::Mutex::new(None),
                 source_config: RwLock::new(source),
                 patch_gate: Mutex::new(()),
+                sweep_gate: Mutex::new(()),
                 profile: RwLock::new(Profile::default()),
                 pipeline: Mutex::new(None),
                 tick_period,
@@ -1230,6 +1232,11 @@ impl AppState {
         Ok((doc, plan))
     }
 
+    /// One sweep transaction owns both measurement and restoration.
+    pub(crate) fn try_sweep(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        self.inner.sweep_gate.try_lock().ok()
+    }
+
     /// True while a stepped preset (the spectrum analyzer) owns the radio.
     pub async fn stepped_active(&self) -> bool {
         ferrite_runtime::wants_stepped(&*self.inner.preset_doc.read().await)
@@ -1340,17 +1347,22 @@ impl AppState {
     /// a full rebuild. This keeps the `PATCH /api/source` entry point
     /// behaviourally identical to `apply_block_params("src", delta)` —
     /// the frontend can send partial source-param edits through either.
-    pub async fn patch_source(
+    pub async fn patch_source(&self, new_source: SourceConfig) -> Result<Option<ReconfigurePlan>> {
+        Ok(self.patch_source_outcome(new_source).await?.0)
+    }
+
+    /// Compare the effective config inside the patch gate, after source policy.
+    pub(crate) async fn patch_source_outcome(
         &self,
         mut new_source: SourceConfig,
-    ) -> Result<Option<ReconfigurePlan>> {
+    ) -> Result<(Option<ReconfigurePlan>, bool)> {
         // One patch at a time — see `Inner::patch_gate`.
         let _gate = self.inner.patch_gate.lock().await;
         // Compute the delta in its own scope so the read guard drops
         // before we try to take the pipeline mutex or the source_config
         // write — Rust extends temporary lifetimes across an `if let`
         // body, which would otherwise deadlock with the write below.
-        let maybe_delta = {
+        let (maybe_delta, changed) = {
             // Clone + drop the guard so the (async, cached) caps probe in
             // apply_source_policy never holds the source_config read lock.
             let current = self.inner.source_config.read().await.clone();
@@ -1359,7 +1371,10 @@ impl AppState {
             // span — BEFORE the delta is computed, so every path (UI mouse,
             // /api/tune span-raise, ferrite-ctl, headless AI) gets them.
             self.apply_source_policy(&current, &mut new_source).await;
-            shallow_source_delta(&current, &new_source)
+            (
+                shallow_source_delta(&current, &new_source),
+                current != new_source,
+            )
         };
         if let Some(delta) = maybe_delta {
             let pipeline = self.inner.pipeline.lock().await;
@@ -1386,7 +1401,7 @@ impl AppState {
                 self.publish_params(SOURCE_ID, &delta_for_record);
                 self.publish_graph().await;
                 self.refresh_rf_ctx().await;
-                return Ok(Some(plan));
+                return Ok((Some(plan), changed));
             }
         }
 
@@ -1402,7 +1417,7 @@ impl AppState {
         drop(pipeline);
         self.publish_graph().await;
         self.refresh_rf_ctx().await;
-        Ok(plan)
+        Ok((plan, changed))
     }
 
     /// Fill the derived source settings the daemon owns: anti-alias
@@ -2818,8 +2833,19 @@ mod tests {
         let mut new_source = test_source();
         new_source.params =
             json!({ "rate_hz": 1000.0, "tone_freq_abs_hz": 200.0, "amplitude": 0.25 });
-        let plan = state.patch_source(new_source.clone()).await.unwrap();
+        let (plan, changed) = state
+            .patch_source_outcome(new_source.clone())
+            .await
+            .unwrap();
         assert!(plan.is_none(), "no pipeline to reconfigure");
+        assert!(changed);
+        assert!(
+            !state
+                .patch_source_outcome(new_source.clone())
+                .await
+                .unwrap()
+                .1
+        );
         assert_eq!(state.get_source().await, new_source);
     }
 

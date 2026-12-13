@@ -32,7 +32,6 @@
 //! to `Nco::set_frequency` without tearing down the FIR.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use ferrite_liquid_dsp::{FirdecimCx, Nco};
@@ -80,7 +79,7 @@ pub struct ChannelizerParams {
     /// the sidecar. Lets an AI-driven CLI capture decoder-grade IQ
     /// without disrupting the user's UI session.
     pub record_path: PathBuf,
-    /// Live-tunable. `0.0` = unbounded; positive caps wall-clock
+    /// Live-tunable. `0.0` = unbounded; positive caps sample-time
     /// recording duration so a stale record_path never silently grows.
     pub record_max_seconds: f64,
 }
@@ -150,9 +149,6 @@ pub struct Channelizer {
 struct Recording {
     recorder: Recorder,
     bin_path: PathBuf,
-    /// Wall-clock timestamp of the first byte written. Used for the
-    /// `record_max_seconds` cap.
-    started_at: Option<Instant>,
     /// Reusable encode buffer — sized for one process tick's worth of
     /// cf32 samples × 8 B each. Avoids reallocating on every write.
     scratch: Vec<u8>,
@@ -294,7 +290,6 @@ impl Channelizer {
         self.recording = Some(Recording {
             recorder,
             bin_path: path,
-            started_at: None,
             scratch: Vec::new(),
         });
         Ok(())
@@ -321,14 +316,29 @@ impl Channelizer {
         if samples.is_empty() {
             return Ok(());
         }
-        let cap_secs = self.record_max_seconds;
+        // A file replay can run much faster than real time. Bound the
+        // samples, including a partial final chunk, just like IqRecordTap.
+        if self.recording.is_none() {
+            return Ok(());
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let cap = (self.record_max_seconds > 0.0).then(|| {
+            (self.record_max_seconds * self.output_rate_hz())
+                .round()
+                .max(1.0) as u64
+        });
         let cap_fired = {
             let Some(rec) = self.recording.as_mut() else {
                 return Ok(());
             };
-            if rec.started_at.is_none() {
-                rec.started_at = Some(Instant::now());
-            }
+            let samples = if let Some(limit) = cap {
+                let left = limit.saturating_sub(rec.recorder.bytes_written() / 8);
+                &samples[..samples
+                    .len()
+                    .min(usize::try_from(left).unwrap_or(usize::MAX))]
+            } else {
+                samples
+            };
             let need = samples.len() * 8;
             if rec.scratch.len() < need {
                 rec.scratch.resize(need, 0);
@@ -340,8 +350,7 @@ impl Channelizer {
                 buf[off + 4..off + 8].copy_from_slice(&c.im.to_le_bytes());
             }
             rec.recorder.write(buf)?;
-            let started = rec.started_at.expect("set above");
-            cap_secs > 0.0 && started.elapsed() >= Duration::from_secs_f64(cap_secs)
+            cap.is_some_and(|limit| rec.recorder.bytes_written() / 8 >= limit)
         };
         if cap_fired {
             self.finish_recording()?;
@@ -914,6 +923,20 @@ mod tests {
         let (_, consumed_b, produced_b) = run(&mut ch, &input[consumed_a..], 20);
         assert_eq!(produced_a + produced_b, 10);
         assert_eq!(consumed_a + consumed_b, input.len());
+    }
+
+    #[test]
+    fn channel_capture_stops_at_the_exact_sample_limit() {
+        let path = tempdir().join("bounded.cf32");
+        let mut ch = Channelizer::new(ChannelizerParams::new(24_000.0, 0.0, 8_000.0)).unwrap();
+        ch.apply_live_params(&serde_json::json!({"record_path":path,"record_max_seconds":0.1}))
+            .unwrap();
+        let samples = vec![Complex::new(1.0, 0.0); 512];
+        ch.tap_recording(&samples).unwrap();
+        assert!(ch.is_recording());
+        ch.tap_recording(&samples).unwrap();
+        assert!(!ch.is_recording());
+        assert_eq!(std::fs::metadata(path).unwrap().len(), 800 * 8);
     }
 
     #[test]

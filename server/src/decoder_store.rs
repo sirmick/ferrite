@@ -449,6 +449,9 @@ impl DecoderStore {
                     if rec.data.get("status").and_then(Value::as_str) == Some("running") {
                         if let Some(obj) = rec.data.as_object_mut() {
                             obj.insert("status".into(), Value::from("interrupted"));
+                            if let Some(phase) = obj.get_mut("phase") {
+                                *phase = Value::from("interrupted");
+                            }
                             obj.insert(
                                 "error".into(),
                                 Value::from("daemon restarted before the job finished"),
@@ -467,6 +470,18 @@ impl DecoderStore {
     #[must_use]
     pub fn snapshot_kind(&self, kind: &str) -> Option<KindState> {
         self.guard().kinds.get(kind).cloned()
+    }
+
+    /// Fetch one measurement without copying unrelated spectrograms.
+    pub(crate) fn latest_analysis(&self, tool: &str) -> Option<Record> {
+        self.guard()
+            .kinds
+            .get("analysis")?
+            .recent
+            .iter()
+            .rev()
+            .find(|r| r.data["tool"] == tool)
+            .cloned()
     }
 
     /// Every decode record (decode kinds only — see [`is_decode_kind`])

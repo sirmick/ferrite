@@ -88,3 +88,7 @@ describe('journalLine', () => {
     );
   });
 });
+
+it('shows a released DTMF key with its measured duration', () => {
+  expect(journalLine('dtmf', { digit: '#', duration_ms: 250 })).toBe('Key # · 250 ms');
+});

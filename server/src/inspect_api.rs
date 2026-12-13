@@ -51,6 +51,9 @@ pub struct InspectReq {
     /// Measure an existing snapshot instead of tuning + recording.
     #[serde(default)]
     pub snapshot: Option<String>,
+    /// Try at most three matching CW/RTTY presets on this recording.
+    #[serde(default)]
+    pub try_decode: bool,
     #[serde(default)]
     pub force: bool,
     #[serde(default)]
@@ -184,6 +187,19 @@ pub async fn post_inspect(
     }
     let (mut out, f, analysis_id) = result?;
 
+    let plans = candidates(&f);
+    out["candidates"] = json!(plans
+        .iter()
+        .map(|(preset, dial)| json!({"preset":preset,"freq_hz":dial}))
+        .collect::<Vec<_>>());
+    if req.try_decode {
+        let id = out["snapshot"]["id"]
+            .as_str()
+            .ok_or_else(|| AppError::internal("INSPECT_FAILED", "missing snapshot id"))?;
+        let attempts = try_candidates(&state, &headers, id, &plans).await;
+        out["attempts"] = json!(attempts);
+    }
+
     // 4. Remember it on the emitter.
     if let Some(e) = &emitter {
         let summary = json!({
@@ -289,4 +305,109 @@ async fn measure(
         "png_b64": b64.encode(&png),
     });
     Ok((out, r.features, id))
+}
+
+/// Only propose a decoder when the measurement supports its tuning.
+/// Frequency is the USB dial, not the RF midpoint of a tone pair.
+fn candidates(f: &fa::Features) -> Vec<(&'static str, f64)> {
+    if f.snr_db < 12.0 || f.duty < 0.05 {
+        return vec![];
+    }
+    if let (Some(mid), Some(shift)) = (f.fsk_center_hz, f.fsk_shift_hz) {
+        let dial = (mid - 1500.0).round();
+        let near = |hz: f64| (shift - hz).abs() <= (2.0 * f.res_hz).clamp(12.0, 30.0);
+        if near(170.0) {
+            return match f.fsk_baud {
+                Some(b) if b == 100.0 => vec![("rtty-100-170", dial)],
+                Some(b) if b == 75.0 => vec![("rtty-75-170", dial)],
+                Some(b) if b == 50.0 => vec![
+                    ("rtty-50-170", dial),
+                    ("rtty-45-170", dial),
+                    ("rtty-45-170-rev", dial),
+                ],
+                _ => vec![
+                    ("rtty-45-170", dial),
+                    ("rtty-45-170-rev", dial),
+                    ("rtty-50-170", dial),
+                ],
+            };
+        }
+        if near(425.0) {
+            return vec![("rtty-45-425", dial)];
+        }
+        if near(850.0) {
+            return vec![("rtty-75-850", dial)];
+        }
+    } else if f.keyed && f.occupied_hz < 180.0 && f.bursts.count >= 3 {
+        if let Some(tone) = f.tones.first() {
+            return vec![("cw", (tone.freq_hz - 700.0).round())];
+        }
+    }
+    vec![]
+}
+
+/// Text modes have no checksum. Count recognizable structure without
+/// claiming a lock from arbitrary characters or selecting a winner.
+fn evidence(text: &str) -> Value {
+    let words = text
+        .split_whitespace()
+        .filter(|w| w.len() >= 3 && w.chars().all(|c| c.is_ascii_alphanumeric()))
+        .count();
+    let chars = text.chars().filter(|c| !c.is_whitespace()).count();
+    let label = if chars == 0 {
+        "empty"
+    } else if words >= 3 && chars >= 12 {
+        "word_groups"
+    } else {
+        "fragment"
+    };
+    json!({"characters":chars,"word_groups":words,"evidence":label,"verified":false})
+}
+
+async fn try_candidates(
+    state: &AppState,
+    headers: &HeaderMap,
+    snapshot: &str,
+    plans: &[(&str, f64)],
+) -> Vec<Value> {
+    let mut attempts = Vec::new();
+    for &(preset, dial) in plans {
+        let req = crate::decode_api::DecodeReq {
+            snapshot: Some(snapshot.to_owned()),
+            preset: preset.to_owned(),
+            freq_hz: Some(dial),
+            speed: Some(20.0),
+            redact: true,
+            ..Default::default()
+        };
+        let mut attempt = json!({"preset":preset,"freq_hz":dial});
+        match crate::decode_api::post_decode(State(state.clone()), headers.clone(), Json(req)).await
+        {
+            Ok(Json(reply)) => {
+                let text = reply["decodes"]["text"]["fldigi"].as_str().unwrap_or("");
+                attempt["text"] = json!(text.chars().take(256).collect::<String>());
+                attempt["truncated"] = json!(text.chars().count() > 256);
+                attempt["quality"] = evidence(text);
+            }
+            Err(e) => {
+                tracing::warn!(?e, preset, "inspect candidate failed");
+                attempt["error"] = json!("offline decode failed");
+            }
+        }
+        attempts.push(attempt);
+    }
+    attempts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn garbage_is_not_a_verified_decode() {
+        assert_eq!(evidence(" \r\n")["evidence"], "empty");
+        assert_eq!(evidence("TPX)")["evidence"], "fragment");
+        let v = evidence("THE QUICK BROWN FOX");
+        assert_eq!(v["evidence"], "word_groups");
+        assert_eq!(v["verified"], false);
+    }
 }

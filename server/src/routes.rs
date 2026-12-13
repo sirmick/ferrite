@@ -370,6 +370,9 @@ pub struct ReconfigureResponse {
     pub changes: Vec<ParamChangeDto>,
     pub structural_count: usize,
     pub noop: bool,
+    /// Effective configuration changed, independent of a running pipeline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_changed: Option<bool>,
     /// Post-apply snapshot of the driver state for the `src` block.
     /// Present on `PATCH /api/source` against a running `SoapySource`
     /// so the UI can reconcile its optimistic `params` with what the
@@ -396,6 +399,7 @@ fn reconfigure_response(plan: Option<ferrite_runtime::ReconfigurePlan>) -> Recon
             changes: Vec::new(),
             structural_count: 0,
             noop: true,
+            config_changed: None,
             source_readback: None,
             tuned: None,
             notes: Vec::new(),
@@ -416,6 +420,7 @@ fn reconfigure_response(plan: Option<ferrite_runtime::ReconfigurePlan>) -> Recon
                 .collect(),
             structural_count: p.structural.len(),
             noop: p.is_noop(),
+            config_changed: None,
             source_readback: None,
             tuned: None,
             notes: Vec::new(),
@@ -479,7 +484,7 @@ pub async fn patch_source(
     // after the service restarted under a running ferrited). Stop waiting
     // so the caller gets an answer it can act on; the stuck driver call
     // itself can't be cancelled — only a daemon restart frees it.
-    let plan = tokio::time::timeout(SOURCE_OPEN_TIMEOUT, state.patch_source(new_source.clone()))
+    let (plan, changed) = tokio::time::timeout(SOURCE_OPEN_TIMEOUT, state.patch_source_outcome(new_source.clone()))
         .await
         .map_err(|_| {
             AppError::unavailable(
@@ -493,6 +498,8 @@ pub async fn patch_source(
         .map_err(|e| AppError::radio_or_bad_request("RECONFIGURE_FAILED", &e))?;
     crate::radio_memory::remember(&new_source);
     let mut resp = reconfigure_response(plan);
+    resp.config_changed = Some(changed);
+    resp.noop &= !changed;
     resp.source_readback = state.source_readback().await;
     resp.notes = state
         .source_setting_notes(resp.source_readback.as_ref())

@@ -344,6 +344,10 @@ pub(crate) fn decoder_verdict(id: &str, h: &Value, secs: f64) -> Option<String> 
                 format!("{id}: no AX.25 frame in {secs:.0} s — a quiet channel (APRS beacons are minutes apart), or too weak{level}")
             }
         }
+        "DtmfDecoder" => format!(
+            "{id}: {} released DTMF digits in {secs:.1} s",
+            u(h, "decodes")
+        ),
         "DmrDecode" => {
             let (syncs, lc) = (u(h, "syncs"), u(h, "lc_ok"));
             // A bare 24-symbol sync correlation false-locks on noise; only
@@ -354,7 +358,7 @@ pub(crate) fn decoder_verdict(id: &str, h: &Value, secs: f64) -> Option<String> 
             } else if verified == 0 {
                 format!("{id}: no verified DMR — {syncs} raw sync matches but no burst passed FEC: noise or an idle channel, not a control channel{level}")
             } else if lc == 0 {
-                format!("{id}: {syncs} DMR syncs but no call header decoded — a control / data channel, or errors (try the dsd-fme preset)")
+                format!("{id}: verified DMR, {verified} embedded LC blocks passed FEC, {} voice frames, no call header",u(h,"voice_frames"))
             } else {
                 format!("{id}: {syncs} DMR syncs, {lc} call headers")
             }
@@ -509,6 +513,7 @@ pub async fn post_listen(
             if let Some(parent) = std::path::Path::new(out).parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
+            let source = state.get_source().await;
             let started = crate::capture::now_ms();
             state
                 .apply_block_params(
@@ -517,7 +522,7 @@ pub async fn post_listen(
                 )
                 .await
                 .map_err(|e| AppError::bad_request("LISTEN_FAILED", format!("capture: {e:#}")))?;
-            Some((block, out.clone(), started))
+            Some((block, out.clone(), started, source))
         }
         None => None,
     };
@@ -537,28 +542,25 @@ pub async fn post_listen(
         }
     }
     let secs = t_listen.elapsed().as_secs_f64();
-    if let Some((block, path, started)) = &capture {
+    if let Some((block, path, started, source)) = &capture {
         let _ = state
-            .apply_block_params(block, json!({ "record_path": "" }))
+            .apply_block_params(
+                block,
+                json!({ "record_path": "", "record_max_seconds": 0.0 }),
+            )
             .await;
-        let sidecar = crate::capture::stamp_sidecar(
-            std::path::Path::new(path),
-            *started,
-            &state.get_source().await,
-        )
-        .await;
+        let sidecar =
+            crate::capture::stamp_sidecar(std::path::Path::new(path), *started, source).await;
         out["capture"] = json!({ "path": path, "block": block, "sidecar": sidecar });
     }
     // One diag tick so the counters cover the whole window.
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     let after = health_now(&state);
     let mut records = Vec::new();
-    let mut by_kind = Map::new();
     for k in &kinds {
         let Some(ks) = store.snapshot_kind(k) else {
             continue;
         };
-        let mut n = 0u64;
         // A keyed kind (aprs / adsb / ais) holds each record twice: in the
         // `recent` frame log and, as the latest per key, in `current` —
         // same seq. Count each seq once (`current` alone covers the
@@ -566,27 +568,16 @@ pub async fn post_listen(
         let mut seen = std::collections::HashSet::new();
         for r in ks.recent.iter().chain(ks.current.values()) {
             if r.seq > start_seq && seen.insert(r.seq) {
-                n += 1;
                 records.push((
                     r.seq,
                     json!({ "kind": k, "seq": r.seq, "at_ms": r.at_ms, "data": r.data }),
                 ));
             }
         }
-        if n > 0 {
-            by_kind.insert(k.clone(), json!(n));
-        }
     }
     records.sort_by_key(|(s, _)| *s);
     let total = records.len();
-    let mut recent: Vec<Value> = records
-        .into_iter()
-        .rev()
-        .take(MAX_RECORDS)
-        .rev()
-        .map(|(_, v)| v)
-        .collect();
-    crate::decoder_store::redact_records(&mut recent, req.redact);
+    let (by_kind, mut decodes) = listen_records(records, start_seq, req.redact);
     let health: Map<String, Value> = after
         .iter()
         .map(|(id, h)| (id.clone(), health_delta(before.get(id), h)))
@@ -600,7 +591,7 @@ pub async fn post_listen(
     }
     if total > 0 {
         lines.push(format!(
-            "{total} decode(s) in {secs:.0} s: {}",
+            "{total} decoder event(s) in {secs:.0} s: {}",
             by_kind
                 .iter()
                 .map(|(k, n)| format!("{k} {n}"))
@@ -628,9 +619,13 @@ pub async fn post_listen(
                 .into(),
         );
     }
+    decodes["by_kind"] = json!(by_kind);
+    if total > MAX_RECORDS {
+        lines.push(format!("Showing the newest {MAX_RECORDS} events. For each kind use decodes(kind=…, since_seq={start_seq}, through_seq={}, limit=0) while retained.",decodes["through_seq"]));
+    }
     let verdict = lines.join("\n");
     out["secs"] = json!(secs);
-    out["decodes"] = json!({ "count": total, "by_kind": by_kind, "recent": recent });
+    out["decodes"] = decodes;
     out["health"] = Value::Object(health);
     out["verdict"] = json!(verdict);
     out["readback"] = json!(state.source_readback().await);
@@ -649,9 +644,57 @@ pub async fn post_listen(
     Ok(Json(out))
 }
 
+/// Count retained events before trimming the display. Sequence bounds let
+/// clients recover the same window even if new events arrive after the reply.
+fn listen_records(
+    records: Vec<(u64, Value)>,
+    since: u64,
+    redact: bool,
+) -> (BTreeMap<String, usize>, Value) {
+    let count = records.len();
+    let through = records.last().map_or(since, |r| r.0);
+    let mut by_kind = BTreeMap::new();
+    for (_, record) in &records {
+        if let Some(kind) = record["kind"].as_str() {
+            *by_kind.entry(kind.to_owned()).or_insert(0usize) += 1;
+        }
+    }
+    let mut recent: Vec<_> = records
+        .into_iter()
+        .skip(count.saturating_sub(MAX_RECORDS))
+        .map(|(_, v)| v)
+        .collect();
+    crate::decoder_store::redact_records(&mut recent, redact);
+    (
+        by_kind,
+        json!({
+            "count": count, "unit": "events", "returned": recent.len(),
+            "truncated": recent.len() < count, "since_seq": since,
+            "through_seq": through, "recent": recent,
+        }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_window_labels_truncation_and_bounds() {
+        let rows = (101..=146)
+            .map(|seq| (seq, json!({"kind":"fldigi","seq":seq})))
+            .collect();
+        let (counts, d) = listen_records(rows, 100, false);
+        assert_eq!(d["unit"], "events");
+        assert_eq!(counts["fldigi"], 46);
+        assert_eq!(d["returned"], 20);
+        assert_eq!(d["truncated"], true);
+        assert_eq!(d["recent"][0]["seq"], 127);
+        assert_eq!(d["through_seq"], 146);
+        let (_, empty) = listen_records(vec![], 100, false);
+        assert_eq!(empty["through_seq"], 100);
+        assert_eq!(empty["truncated"], false);
+    }
 
     #[test]
     fn health_delta_treats_a_lower_counter_as_a_reset() {
@@ -702,6 +745,13 @@ mod tests {
         assert!(decoder_verdict("ft8", &h, 30.0)
             .unwrap()
             .contains("no samples"));
+    }
+
+    #[test]
+    fn dmr_embedded_lc_counts_without_a_full_header() {
+        let h = json!({"type":"DmrDecode","syncs":559,"emb_ok":4,"lc_ok":0,"voice_frames":84,"samples":1000});
+        let v = decoder_verdict("dmr", &h, 16.0).unwrap();
+        assert!(v.contains("4 embedded LC") && v.contains("84 voice frames"));
     }
 
     #[test]

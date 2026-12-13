@@ -223,6 +223,10 @@ impl Block for FileIqSource {
         Ok(())
     }
 
+    fn output_center_freq_hz(&self, _port: usize) -> Option<f64> {
+        Some(self.center_freq_hz)
+    }
+
     fn output_rate_hz(&self, _port: usize) -> Option<f64> {
         Some(self.rate_hz)
     }

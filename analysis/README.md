@@ -1,13 +1,17 @@
 # Listening ledger
 
-[Sessions](#sessions) · [Ranked fixes](#ranked-fixes) · [Add a session](#add-a-session) · [Ferrite](../README.md)
+[Sessions](#sessions) · [Receive-mode coverage](modes.md) · [Ranked fixes](#ranked-fixes) · [Add a session](#add-a-session) · [Ferrite](../README.md)
 
 ## Sessions
 
-Newest first by UTC start. All four reports below cover live reception in the San Jose area. The panel walkthrough also revisits earlier observations.
+Newest first by UTC start. The reports below cover live reception in the San Jose area. The panel walkthrough also revisits earlier observations.
 
 | Start (UTC) | Report | Highlights | Evidence |
 |---|---|---|---|
+| 2026-12-13 19:54 | [Mode hunt](2026-12-13-1954-mode-hunt/README.md) | USB, LSB and DMR on air, plus 12 decoder checks | [Spectra](2026-12-13-1954-mode-hunt/signals.png) · [Replay](../scripts/prove-receivers.py) |
+| 2026-12-13 19:05 | [Trunk voice and sweep checks](2026-12-13-1905-san-jose/README.md) | Local speech recognition on two sites and peak reporting | [Aggregate counts](2026-12-13-1905-san-jose/README.md#a-short-sample-of-local-activity) |
+| 2026-12-13 18:51 | [P25 and spectrum survey](2026-12-13-1851-san-jose/README.md) | Two systems, three sites and a moving comb | [Zoom comparison](2026-12-13-1851-san-jose/comb.png) · [Peak log](2026-12-13-1851-san-jose/peaks.csv) |
+| 2026-12-13 18:42 | [Receiver regression check](#receiver-regression-check) | 9 FT8 events and three wideband retunes | [Capture results](#receiver-regression-check) |
 | 2026-12-13 18:07 | [HF hunt](hf-hunt-2026-12-13/README.md) | K6XX and VA3AR on 10 m, W6WX beacon on 20 m, unidentified four-tone burst | [Morse clips](hf-hunt-2026-12-13/README.md#three-clips) · [IQ replay](hf-hunt-2026-12-13/README.md#replay-of-the-four-tone-burst) |
 | 2026-12-13 01:35 | [Five listens in the AI panel](../docs/field-notes.md) | FM station IDs and a two-band FT8 comparison | [Prompts and results](../docs/field-notes.md#three-fm-stations) |
 | 2026-12-13 00:40 | [South Bay survey](san-jose-signals-2026-12-13/README.md) | Aircraft, weather sensors, FT8 and weather fax | [FT messages](san-jose-signals-2026-12-13/weak-signals.csv) · [Grid distances](san-jose-signals-2026-12-13/grids.csv) |
@@ -15,15 +19,43 @@ Newest first by UTC start. All four reports below cover live reception in the Sa
 
 ## Ranked fixes
 
-Rank reflects the risk of publishing incorrect observations, then the impact on repeatability and the strength of the evidence. Each ID links to the original observation. All five are open.
-
-| Rank | ID | Impact | How to verify the fix |
+| Rank | ID | Impact | How to verify |
 |---|---|---|---|
-| 1 | [RF-002](hf-hunt-2026-12-13/README.md#rf-002) | A running capture can still show the previous frequency. A logger could mislabel an entire recording. | Alternate two center frequencies. The job should distinguish pending tuning from confirmed capture and report the same center as the final sidecar. |
-| 2 | [RF-001](hf-hunt-2026-12-13/README.md#rf-001) | A stopped receiver reports a no-op after saving a new source. Automation cannot tell whether the change took effect. | Switch sources while stopped, then repeat the identical request. Distinguish a saved change, a live change and a true no-op. |
-| 3 | [RF-003](hf-hunt-2026-12-13/README.md#rf-003) | Event counts, character counts and a truncated text history can make noise look like successful RTTY copy. | Replay more than 20 events. Label each unit, flag truncation and show how to retrieve the complete window. |
-| 4 | [RF-005](hf-hunt-2026-12-13/README.md#rf-005) | Missing replay metadata and a stub CLI waste time when reproducing a report. | Document a working stereo IQ example and report all missing prerequisites together for a mono WAV without metadata. |
-| 5 | [RF-004](hf-hunt-2026-12-13/README.md#rf-004) | FT4 timing comments disagree with the implementation. The unidentified burst alone cannot establish a decoder failure. | Check slot boundaries against a known-good FT4 recording, test expected copy and align the comments with measured behavior. |
+| 1 | [RF-010](2026-12-13-1905-san-jose/README.md#receiver-checks) | A reported peak can cover almost the whole sweep with zero duty. The cluster and duty calculations use different floor estimates. | Replay passes with a changing noise floor. Verify a floor shift alone cannot create a wide occupied signal. |
+| 2 | [RF-011](2026-12-13-1905-san-jose/README.md#a-short-sample-of-local-activity) | Nonempty speech records include short acknowledgments and garbled audio. | Test noisy, synthetic speech and separate transcript availability from intelligibility in the report. |
+
+### Resolved in the working tree
+
+Ranks below reflect priority within each round of fixes.
+
+| Rank | ID | Change | Verification |
+|---|---|---|---|
+| 1 | [RF-012](2026-12-13-1954-mode-hunt/README.md#acquisition-check) | Channelizer replay recordings now stop at the sample limit and file sources propagate RF center. | A ten-second snapshot at 8 kS/s held 80,000 samples and retained 14.070 MHz. |
+| 2 | [RF-013](../blocks/tests/fldigi_modes_e2e.rs) | Fixed the cached DominoEX reverse flag. | Both orientations recover the phrase only with matching polarity. |
+| 3 | [RF-014](2026-12-13-1954-mode-hunt/README.md#live-windows) | Report FEC-verified embedded DMR blocks even without a call header. | Regression uses the live counters from 441.850 MHz. |
+| 1 | [RF-008](../docs/02-protocol.md#sweep-results) | Flag receiver-relative motion without hiding peaks. | A [recorded peak pair](2026-12-13-1905-san-jose/README.md#receiver-checks) matched within 28 Hz. Synthetic fixed peaks remained unflagged. The live retest was inconclusive. |
+| 2 | [RF-009](../docs/02-protocol.md#sweep-results) | Count clusters before applying the display limit. | A live sweep showed two of eight and flagged truncation. Tests cover equal and higher limits. |
+| 1 | [RF-006](../server/src/sweep_api.rs) | Validate first and restore receiver state on sweep failure or cancellation. | [Live disconnect](2026-12-13-1851-san-jose/README.md#measurement-notes), empty result regression, stopped and running checks. |
+| 2 | [RF-007](../docs/02-protocol.md#radio-mode-diagnostics) | Trunk status includes control freshness, worker state and skipped calls. | [Quiet locked site](2026-12-13-1851-san-jose/README.md#three-control-channels), simulated lost control and missing worker tests. |
+| 1 | [RF-002](hf-hunt-2026-12-13/README.md#rf-002) | [Capture phases](../docs/02-protocol.md#listening-windows-and-captures) separate setup from recording. Metadata uses the source at start. | Registry test follows preparing, recording and final LO. Both [software](../server/tests/capture_smoke.rs) and [hardware](#receiver-regression-check) checks passed. |
+| 2 | [RF-001](hf-hunt-2026-12-13/README.md#rf-001) | Source PATCH distinguishes a stored change from a live apply and an unchanged request. | Repeated the same stopped edit over HTTP. Only the second reported a no-op. |
+| 3 | [RF-003](hf-hunt-2026-12-13/README.md#rf-003) | Event counts, truncation and [bounded retrieval](../docs/02-protocol.md#listening-windows-and-captures) are explicit. | A 46-event test returned 20 records. The MCP filter excluded events outside the window. |
+| 4 | [RF-005](hf-hunt-2026-12-13/README.md#rf-005) | [IQ preflight and mono audio CLI](../README.md#choosing-a-recording-format) share WAV parsing. | HTTP reported format and metadata errors together. The CLI decoded two generated slots in each mode. |
+| 5 | [RF-004](hf-hunt-2026-12-13/README.md#rf-004) | [FT4 timing comments and test](../blocks/src/ft8.rs) now agree on 105 symbols × 48 ms. | The monitor copied `CQ K1ABC FN42` in 5,040 ms. The field burst remains unidentified. |
+
+### Receiver regression check
+
+San Jose area, December 13, 2026, 18:42:23–18:43:08 UTC. RSPdx, loop B,
+36 dB, AGC off. A 35 s live `ft8-ft8` listen at 14.074 MHz returned nine
+events in three slot drains including a partial first slot. All nine records
+fit in the reply.
+
+With that graph still running, three 1.5 s wideband captures at 2.4 MS/s
+started at 18:43:01, :03 and :05 UTC. The requested centers were 14.230,
+14.180 and 14.230 MHz. Each job began in `preparing` with a null center.
+For all three, the recording center, final job center and sidecar agreed
+with the request. Each file held 3,600,000 samples. The receiver was
+stopped and temporary recordings discarded.
 
 ## Add a session
 

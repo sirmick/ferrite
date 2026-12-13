@@ -21,12 +21,3 @@ workspace = true
 
 [build-dependencies]
 cc = "1"
-
-# Diagnostic CLI — point at a 12 kHz mono WAV containing FT8 audio
-# (e.g. from wsjt-x's test corpus) and dump every decoded message.
-# Useful for offline triage when a live preset isn't surfacing
-# decodes; also the smoke-test target for the e2e suite.
-[[bin]]
-name = "decode-ft8-wav"
-path = "src/bin/decode_ft8_wav.rs"
-required-features = []

@@ -291,7 +291,10 @@ impl AppState {
         .map_err(|e| AppError::radio_or_bad_request("SNAPSHOT_FAILED", &e))?;
         tokio::time::sleep(Duration::from_secs_f64(secs + 0.4)).await;
         let _ = self
-            .apply_block_params(&block, json!({ "record_path": "" }))
+            .apply_block_params(
+                &block,
+                json!({ "record_path": "", "record_max_seconds": 0.0 }),
+            )
             .await;
         let Some(side) = crate::capture::read_sidecar(&path).await else {
             remove_files(&path);
