@@ -1,0 +1,6 @@
+reported_altitude,addresses
+Zero or missing,11
+"1–4,999 ft",15
+"5,000–9,999 ft",5
+"10,000–19,999 ft",6
+"20,000 ft or higher",3

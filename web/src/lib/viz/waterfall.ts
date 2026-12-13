@@ -128,6 +128,8 @@ export class WaterfallRenderer {
   private readonly uDisplayFloor: WebGLUniformLocation;
   private readonly uDisplayCeil: WebGLUniformLocation;
   private readonly rows: number;
+  private readonly maxCols: number;
+  private reducedRow = new Uint8Array(0);
   private cols = 0;
   private head = 0;
   private rafPending = false;
@@ -186,6 +188,7 @@ export class WaterfallRenderer {
     });
     if (!gl) throw new Error('WebGL2 not available');
     this.gl = gl;
+    this.maxCols = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     this.rows = Math.max(1, Math.floor(opts.rows ?? 512));
 
     const vs = compile(gl, gl.VERTEX_SHADER, VERT_SRC);
@@ -291,10 +294,28 @@ export class WaterfallRenderer {
   pushRow(row: Uint8Array): void {
     if (this.disposed) return;
     const gl = this.gl;
-    if (row.length !== this.cols) this.reallocData(row.length);
+    // The FFT may exceed the GPU's texture limit. Keep the strongest
+    // bin in each column so a narrow carrier survives downsampling.
+    let pixels = row;
+    if (row.length > this.maxCols) {
+      if (this.reducedRow.length !== this.maxCols) this.reducedRow = new Uint8Array(this.maxCols);
+      peakColumns(row, this.reducedRow);
+      pixels = this.reducedRow;
+    }
+    if (pixels.length !== this.cols) this.reallocData(pixels.length);
     gl.bindTexture(gl.TEXTURE_2D, this.dataTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.head, this.cols, 1, gl.RED, gl.UNSIGNED_BYTE, row);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      0,
+      this.head,
+      this.cols,
+      1,
+      gl.RED,
+      gl.UNSIGNED_BYTE,
+      pixels,
+    );
     this.head = (this.head + 1) % this.rows;
     this.rowCount += 1;
     if (this.autoContrast) {
@@ -474,5 +495,16 @@ export class WaterfallRenderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
     gl.useProgram(null);
+  }
+}
+
+/** Reduce a wide FFT into a preallocated, narrower texture row. */
+export function peakColumns(row: Uint8Array, out: Uint8Array): void {
+  let start = 0;
+  for (let col = 0; col < out.length; col++) {
+    const end = Math.floor(((col + 1) * row.length) / out.length);
+    let peak = 0;
+    for (; start < end; start++) peak = Math.max(peak, row[start]);
+    out[col] = peak;
   }
 }

@@ -5,7 +5,7 @@
 # everything.
 #
 # No flowgraph or source is started — pick those from the UI:
-#   1. open http://<host>:10000/
+#   1. open http://<host>:12000/
 #   2. choose a preset from the header dropdown
 #   3. configure the source via the Source dialog
 #   4. click Start
@@ -78,7 +78,7 @@ prefix() {
 
 echo "[run] ferrited → http://0.0.0.0:${FERRITED_PORT}/   (REST + WS, plain HTTP on loopback)"
 echo "[run] mqtt     → tcp://0.0.0.0:$((FERRITED_PORT + 1))  ws://0.0.0.0:$((FERRITED_PORT + 2))  (event plane; browser uses /mqtt)"
-echo "[run] ai       → http://127.0.0.1:${FERRITE_AI_PORT}/  (Claude Code sidecar; ferrited proxies /api/ai/* here)"
+echo "[run] ai       → http://127.0.0.1:${FERRITE_AI_PORT}/  (AI sidecar; ferrited proxies /api/ai/* here)"
 echo "[run] vite     → ${UI_SCHEME}://0.0.0.0:${FERRITE_UI_PORT}/  (UI; proxies /api and /ws → ${FERRITED_URL})"
 echo "[run] open the vite URL in a browser; pick preset + source from the UI"
 [ "$FERRITE_HTTPS" = 1 ] && echo "[run] first visit will show a self-signed cert warning — bypass once per browser profile"

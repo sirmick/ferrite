@@ -202,7 +202,7 @@
 
   /** `claude-opus-5-5` → `opus-5-5`. */
   function shortModel(m: string | undefined): string {
-    return m ? m.replace(/^claude-/, '') : '';
+    return m === 'codex' ? 'Codex' : (m?.replace(/^claude-/, '') ?? '');
   }
 
   // "Show full JSON" toggle per-chunk, keyed by chunk id. The default
@@ -270,7 +270,7 @@
         class="rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-[10px] focus:border-slate-500 focus:outline-none"
         value={ai.model ?? ''}
         onchange={(e) => ai.setModel((e.currentTarget as HTMLSelectElement).value || null)}
-        title="Claude model for this mode (blank = the sidecar's per-mode default)"
+        title="AI model for this mode (blank = the sidecar's per-mode default)"
       >
         <option value=""
           >{shortModel(ai.defaultModelFor(ai.mode) ?? undefined) || 'default'} · default</option

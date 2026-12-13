@@ -564,10 +564,9 @@ Set in `server/src/main.rs:313-314`. The dev-server equivalent is in
 The control surface for AI clients — and the single operations layer the
 human `ferrite-ctl` CLI drives too. The REST API documented above is
 wrapped as [Model Context Protocol](https://modelcontextprotocol.io)
-tools, dispatched over **stdio JSON-RPC**. Any MCP-enabled client —
-Claude Desktop, Claude Code CLI, the bundled `ferrite-ai` sidecar (it
-hands `ferrite-ctl mcp` to `claude-agent-acp` as its only MCP server) — can drive a running `ferrited`
-with no shell-exec and no per-tool prompt engineering.
+tools, dispatched over **stdio JSON-RPC**. Clients that support local stdio servers
+can drive a running `ferrited` directly. The optional in-browser AI panel
+uses the same MCP server through its sidecar.
 
 Each verb is implemented exactly once, as a `FerriteServer::*_op` method
 that hits the REST API. The MCP `#[tool]` handlers are thin wrappers
@@ -649,11 +648,34 @@ carries `output_path` and the sidecar. `status` includes `health`. The
 CLI's `tail <target>` follows `ferrite/state/log/<target>` live
 (`decoder recent` is the one-shot log recall for humans).
 
+### Client setup
+
+Start the [standalone daemon](../README.md#build-and-run). Use the absolute
+path to the binary on the machine running the assistant. The examples
+assume the daemon is on the same host. External clients manage their own
+credentials, history and tool permissions. Allow enough time for a full
+listen window in your client's tool timeout.
+
+**OpenCode**
+
+From the checkout root, register a [local MCP server](https://opencode.ai/docs/mcp-servers/#local).
+
+```bash
+opencode mcp add ferrite -- "$PWD/target/release/ferrite-ctl" --connect http://127.0.0.1:12001 mcp
+opencode mcp list
+```
+
+**Other stdio clients**
+
+Use the executable and arguments following `--` above as the server command
+and argument list. Ask the assistant to call `status` and `list_presets`
+before changing any settings. If the client supports skills, load the
+[Ferrite instructions](../.agents/skills/ferrite/SKILL.md) for repeatable listening sessions.
+
 ### Claude Desktop / Claude Code config
 
-Drop this into `~/.config/Claude/claude_desktop_config.json` (Linux) or
-the Claude Code MCP config (`~/.config/claude/mcp.json` or per-project
-`.mcp.json`) and the tools surface automatically:
+Merge this entry into your MCP configuration (for example, Claude Code’s
+project `.mcp.json`). Replace the sample executable path with your own.
 
 ```jsonc
 {
