@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-analysis"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "num-complex",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-blocks"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-blocks-macros"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-ctl"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-dump1090"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bindgen",
  "cc",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-fldigi"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cc",
  "wasm-bindgen",
@@ -808,14 +808,14 @@ dependencies = [
 
 [[package]]
 name = "ferrite-ft8"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "ferrite-hello-vendor"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cc",
  "wasm-bindgen",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-liquid-dsp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bindgen",
  "cc",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-mbelib"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cc",
  "wasm-bindgen",
@@ -840,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-multimon-ng"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bindgen",
  "cc",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-rtl-433"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bindgen",
  "cc",
@@ -857,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-rtl-ais"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bindgen",
  "cc",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-runtime"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "ferrite-blocks",
@@ -881,7 +881,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-sdr-tables"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-whisper"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cc",
  "cmake",
@@ -899,14 +899,14 @@ dependencies = [
 
 [[package]]
 name = "ferrite-wsprd"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "ferrited"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "axum",

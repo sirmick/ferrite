@@ -1,6 +1,6 @@
 [package]
 name        = "ferrite-fldigi"
-version     = "0.10.0"
+version     = "0.11.0"
 edition.workspace      = true
 rust-version.workspace = true
 # Vendored fldigi modem cores are GPL-3.0 — same posture as the

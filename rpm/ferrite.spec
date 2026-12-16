@@ -1,5 +1,5 @@
 Name:           ferrite
-Version:        0.9.0
+Version:        0.11.0
 Release:        1%{?dist}
 Summary:        Web-based SDR daemon with bundled SoapySDR
 
