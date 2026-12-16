@@ -17,6 +17,7 @@ listed here does not establish that stage.
 | NBFM | [Amateur repeater speech](../tests/modes/nbfm/README.md) | IQ replay |
 | Weather radio | [Forecast](../tests/modes/nwr/README.md) | IQ replay |
 | USB and LSB | [10 m contest and 40 m net](2026-12-13-1954-mode-hunt/README.md#live-windows) | Audio loopbacks and logged spectra |
+| PSK31 | [40 m CQ on December 14 UTC](2026-12-13-2058-discovery/README.md#first-live-psk31) | Off-air IQ replay and differential phase check |
 | CW | [Contest exchanges and beacon](hf-hunt-2026-12-13/README.md) | [40 m replay](../tests/modes/cw/README.md) |
 | FT8 / FT4 | [20 m messages](san-jose-signals-2026-12-13/README.md#across-the-equator-on-20-meters) | [FT8 IQ](../tests/modes/ft8-ft8/README.md) and generated FT4 |
 | WSPR | [20 m spot](../tests/modes/wspr/README.md) | Same spot on replay |
@@ -34,7 +35,7 @@ listed here does not establish that stage.
 | Mode | Evidence available | Next check |
 |---|---|---|
 | RTTY | 45.45 baud / 170 Hz normal and reversed [replay](2026-12-13-1954-mode-hunt/README.md#offline-evidence) | Repeated readable words from a measured pair |
-| PSK31, Olivia 8/500, Contestia 8/500 | Reference phrase in each | Find sustained amateur keyboard traffic |
+| Olivia 8/500, Contestia 8/500 | Reference phrase in each | Find sustained amateur keyboard traffic |
 | DominoEX 16, THROB4, MT63 1000L | Reference phrase, partial copy on MT63 | Verify tuning and tone order on air |
 | RSID | Encoded Olivia and BPSK31 IDs followed by matching text | Capture an on-air ID and subsequent text |
 | DTMF | Generated narrow FM, four ordered keys | Known authorized test sequence |
