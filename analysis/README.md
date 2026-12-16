@@ -2,12 +2,16 @@
 
 [Sessions](#sessions) · [Receive-mode coverage](modes.md) · [Ranked fixes](#ranked-fixes) · [Add a session](#add-a-session) · [Ferrite](../README.md)
 
+[December 14 daily report, station log and amateur radio news](2026-12-14-digest/README.md)
+
 ## Sessions
 
 Newest first by UTC start. The reports below cover live reception in the San Jose area. The panel walkthrough also revisits earlier observations.
 
 | Start (UTC) | Report | Highlights | Evidence |
 |---|---|---|---|
+| 2026-12-16 06:02 | [HF keyboard hunt](2026-12-16-keyboard/README.md) | Four bands and an interactive decoder demonstration | [Build the bench](2026-12-16-keyboard/README.md#build-the-bench) · [Preview](2026-12-16-keyboard/preview.png) |
+| 2026-12-16 05:38 | [Shortwave time codes and digital modes](2026-12-16-odd-signals/README.md) | WWV markers, 160/80/40 m FT8 and ISM sensors | [Plot](2026-12-16-odd-signals/clock.png) · [Audio](2026-12-16-odd-signals/minute.wav) · [Messages](2026-12-16-odd-signals/ft8.csv) |
 | 2026-12-13 20:58 | [Discovery worker](2026-12-13-2058-discovery/README.md) | Six-band occupancy and parallel decoder trials | [First round](2026-12-13-2058-discovery/README.md#what-the-receiver-measured) |
 | 2026-12-13 19:54 | [Mode hunt](2026-12-13-1954-mode-hunt/README.md) | USB, LSB and DMR on air, plus 12 decoder checks | [Spectra](2026-12-13-1954-mode-hunt/signals.png) · [Replay](../scripts/prove-receivers.py) |
 | 2026-12-13 19:05 | [Trunk voice and sweep checks](2026-12-13-1905-san-jose/README.md) | Local speech recognition on two sites and peak reporting | [Aggregate counts](2026-12-13-1905-san-jose/README.md#a-short-sample-of-local-activity) |
@@ -24,6 +28,8 @@ Newest first by UTC start. The reports below cover live reception in the San Jos
 |---|---|---|---|
 | 1 | [RF-015](2026-12-13-2058-discovery/README.md#what-the-receiver-measured) | The narrow spectrum API returned the 200-peak limit on 70 cm. Missing cells can look quiet. | Subdivide a capped span and compare the merged cells with an uncapped reference. |
 | 2 | [RF-016](2026-12-13-2058-discovery/README.md#offline-comparison) | Short snapshots can miss interleaved text, even when the correct decoder is tried. | Compare several capture lengths against the same Olivia and MT63 reference signals. |
+| 3 | [RF-024](2026-12-16-odd-signals/README.md#receiver-notes) | A WSPR listen reports no decoder health even after a completed slot. | Return slot start, samples and spot count. Verify a quiet complete slot is distinguishable from no drain. |
+| 4 | [RF-025](2026-12-16-odd-signals/README.md#receiver-notes) | The initial channel IQ sidecar showed the prior band's LO plus the new shift. | Retune from ISM to HF and compare metadata at start and completion with source readback. |
 
 ### Resolved
 

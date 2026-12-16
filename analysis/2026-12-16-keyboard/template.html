@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Ferrite · HF listening bench</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #10161b;
+      color: #eef3f5;
+      font: 16px/1.5 system-ui;
+    }
+    main {
+      width: min(940px, 94vw);
+      margin: 28px auto;
+    }
+    header,
+    nav,
+    .row,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer {
+      justify-content: space-between;
+    }
+    .brand {
+      font: 700 14px monospace;
+      letter-spacing: 0.14em;
+      color: #ffc277;
+    }
+    h1 {
+      font-size: clamp(25px, 4vw, 35px);
+      margin: 0.5em 0 0;
+      letter-spacing: -0.035em;
+    }
+    p {
+      color: #b9c9cf;
+      margin: 8px 0 16px;
+    }
+    small,
+    footer {
+      font: 13px/1.5 monospace;
+      color: #a0b9c3;
+    }
+    button,
+    select {
+      background: #1e2932;
+      border: 1px solid #41515e;
+      color: #e6edf2;
+      padding: 10px 14px;
+      border-radius: 6px;
+      font: 600 14px system-ui;
+      cursor: pointer;
+    }
+    button[aria-pressed="true"],
+    #play {
+      background: #ffc277;
+      color: #15181b;
+      border-color: #ffc277;
+    }
+    button:hover {
+      border-color: white;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #5ee0bf;
+    }
+    nav {
+      margin: 20px 0;
+    }
+    #source {
+      color: #69e0be;
+    }
+    #plot {
+      position: relative;
+      overflow: hidden;
+      background: #090910;
+    }
+    img {
+      display: block;
+      width: 100%;
+      min-height: 175px;
+    }
+    #cursor {
+      position: absolute;
+      top: 0;
+      height: 100%;
+      width: 2px;
+      background: white;
+      box-shadow: 0 0 6px #fff;
+    }
+    #tune {
+      position: absolute;
+      left: 0;
+      right: 0;
+      border-top: 2px dashed #67ebc8;
+      filter: drop-shadow(0 1px 1px #000);
+    }
+    #plot small {
+      position: absolute;
+      left: 5px;
+      padding: 0 5px;
+      color: #fff;
+      background: #000a;
+    }
+    .controls {
+      margin: 14px 0 18px;
+    }
+    input {
+      accent-color: #69e0be;
+      vertical-align: middle;
+    }
+    #off {
+      width: 6em;
+      display: inline-block;
+      color: #67ebc8;
+      font-family: monospace;
+    }
+    label {
+      font-size: 14px;
+    }
+    pre {
+      min-height: 96px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #080f12;
+      color: #8bf7ca;
+      border-left: 3px solid #69e0be;
+      padding: 15px;
+      font: 18px/1.5 monospace;
+      margin: 6px 0;
+    }
+    footer {
+      margin-top: 15px;
+      border-top: 1px solid #33444d;
+      padding-top: 10px;
+    }
+    a {
+      color: #adcfdc;
+    }
+    #guide {
+      font-size: 14px;
+    }
+    #line {
+      margin-top: 12px;
+      justify-content: space-between;
+    }
+  </style>
+  <main>
+    <header>
+      <div class="brand">FERRITE &nbsp; / &nbsp; HF LISTENING BENCH</div>
+      <small id="state">Loading local decoder…</small>
+    </header>
+    <nav id="tabs"></nav>
+    <small id="source"></small>
+    <h1 id="title"></h1>
+    <p id="guide"></p>
+    <div id="plot">
+      <img id="image" alt="Audio spectrum over time" />
+      <div id="tune"></div>
+      <div id="cursor"></div>
+      <small style="top: 3px">2250 Hz</small
+      ><small style="bottom: 3px">750 Hz</small>
+    </div>
+    <div class="row" id="line">
+      <small>Audio time → &nbsp; | &nbsp; Dashed line = receive center</small
+      ><small id="time"></small>
+    </div>
+    <div class="row" id="pairs" style="margin-top: 10px">
+      <small>SELECT PAIR</small>
+    </div>
+    <div class="row controls">
+      <button id="play" disabled>▶ Play &amp; decode</button
+      ><button id="quick" disabled>Decode now</button
+      ><button id="reset">Reset</button
+      ><label><input id="mute" type="checkbox" /> Mute</label>
+    </div>
+    <div class="row">
+      <label
+        >Mode
+        <select id="mode">
+          <option value="psk31">PSK31</option>
+          <option value="rtty45">RTTY 45</option>
+          <option value="olivia-8-500">Olivia 8/500</option>
+          <option value="contestia-8-500">Contestia 8/500</option>
+        </select></label
+      >
+      <label
+        >Tuning
+        <input
+          type="range"
+          id="hz"
+          min="840"
+          max="2150"
+          step="1"
+          value="1500" /><output id="off"></output></label
+      ><label><input id="reverse" type="checkbox" /> Reverse</label>
+    </div>
+    <div class="row" id="line2" style="margin-top: 20px">
+      <small>RECEIVED TEXT</small><small id="count"></small>
+    </div>
+    <pre id="text" aria-live="polite"></pre>
+    <p style="font-size: 14px">
+      Try moving the tuning slider 150 Hz and decoding again. Reset restores the
+      original tuning. The decoder processes the audio locally each time. Noise
+      can produce stray characters. The pileup is shifted up 650 Hz for display.
+    </p>
+    <footer>
+      <span>Ferrite · fldigi WebAssembly · 8 kHz · AFC off</span
+      ><a id="link" target="_blank" rel="noopener">Signal guide ↗</a>
+    </footer>
+    <details style="color: #a7becb; font-size: 13px; margin-top: 12px">
+      <summary>How this works and where the recordings came from</summary>
+      <p>
+        This page runs the compiled fldigi modem on the audio at 8 kHz. All
+        decoding happens in this browser. The plots are precomputed. No SDR,
+        microphone or internet connection is needed after loading.
+      </p>
+      <p>
+        When included, the pileup is the
+        <a href="https://www.sigidwiki.com/wiki/RTTY"
+          >Signal Identification Wiki overlapping RTTY example</a
+        >. The San Jose tab uses six seconds recorded by Ferrite at 7.071497 MHz
+        on December 14, 2026 UTC. The optional news tab uses the header of
+        <a href="https://w6iwi.org/rtty/audio/npr/"
+          >W6IWI’s internet AFSK feed</a
+        >. The four remaining tabs use the project's Signal Identification Wiki
+        references. The pileup and references are independent of the current San
+        Jose hunt.
+      </p>
+      <p>
+        Ferrite fldigi bridge and vendored modem · GPL-3.0-or-later · source in
+        blocks/native/fldigi of the shared Ferrite checkout.
+      </p>
+    </details>
+  </main>
+  <script id="data" type="application/json">
+    []
+  </script>
+  <script type="module">
+    /* FERRITE_MODULE */
+    const clips = JSON.parse(document.getElementById("data").textContent);
+    const el = (id) => document.getElementById(id);
+    const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    let clip,
+      audio,
+      context,
+      gain,
+      node,
+      timer,
+      h,
+      pos,
+      decoded,
+      ready = false;
+    function stop() {
+      clearInterval(timer);
+      if (node) {
+        node.stop();
+        node.disconnect();
+        node = null;
+      }
+      if (h) {
+        fldigi_destroy(h);
+        h = 0;
+      }
+      el("play").textContent = "▶ Play & decode";
+    }
+    function update() {
+      const t = (pos / 8000).toFixed(1),
+        total = (audio.length / 8000).toFixed(1);
+      el("time").textContent = t + " / " + total + " s";
+      el("cursor").style.left = (100 * pos) / audio.length + "%";
+      el("text").textContent = decoded || "…";
+      el("count").textContent = decoded.length + " characters";
+    }
+    function clear() {
+      stop();
+      el("pairs")
+        .querySelectorAll("button")
+        .forEach((b) =>
+          b.setAttribute("aria-pressed", b.dataset.hz === el("hz").value),
+        );
+      pos = 0;
+      decoded = "";
+      update();
+      el("off").textContent = el("hz").value + " Hz";
+      el("tune").style.top = (2250 - Number(el("hz").value)) / 15 + "%";
+      if (ready) el("state").textContent = "Ready · offline";
+    }
+    function reset() {
+      el("mode").value = clip.mode;
+      el("hz").value = clip.tuning || 1500;
+      el("reverse").checked = !!clip.rev;
+      clear();
+    }
+    for (const f of [871, 1264, 1382, 1884]) {
+      const b = document.createElement("button");
+      b.textContent = f + " Hz";
+      b.dataset.hz = f;
+      b.onclick = () => {
+        el("hz").value = f;
+        clear();
+      };
+      el("pairs").appendChild(b);
+    }
+    function select(i) {
+      clip = clips[i];
+      const iq = new Int16Array(bytes(clip.iq).buffer);
+      audio = Float32Array.from(
+        { length: iq.length / 2 },
+        (_, j) => iq[j * 2] / 32768,
+      );
+      el("source").textContent = clip.origin;
+      el("title").textContent = clip.title + " · " + clip.label;
+      el("guide").textContent = clip.note;
+      el("image").src = "data:image/png;base64," + clip.spectrum;
+      el("link").href = clip.feed
+        ? "https://w6iwi.org/rtty/audio/npr/"
+        : "https://www.sigidwiki.com/wiki/" + clip.name;
+      el("link").textContent = clip.feed ? "W6IWI feed ↗" : "Signal guide ↗";
+      el("pairs").style.display = clip.mix ? "flex" : "none";
+      Array.from(el("tabs").children).forEach((b, k) =>
+        b.setAttribute("aria-pressed", k === i),
+      );
+      reset();
+    }
+    function feed(until) {
+      while (
+        pos < audio.length &&
+        (pos + 512 <= until || until >= audio.length)
+      ) {
+        const end = Math.min(pos + 512, audio.length);
+        fldigi_rx(h, audio.subarray(pos, end));
+        pos = end;
+        decoded += fldigi_drain_text(h).replace(/[\x00-\x09\x0b-\x1f]/g, "");
+      }
+      update();
+      if (pos >= audio.length) {
+        stop();
+        el("state").textContent = "Complete · offline";
+      }
+    }
+    async function run(fast) {
+      if (!fast && h) {
+        stop();
+        el("state").textContent = "Stopped";
+        return;
+      }
+      clear();
+      h = fldigi_create(el("mode").value, 8000);
+      if (!h) {
+        el("state").textContent = "Modem unavailable";
+        return;
+      }
+      fldigi_set_param(h, "rx_freq_hz", Number(el("hz").value));
+      fldigi_set_param(h, "afc", 0);
+      fldigi_set_param(h, "rtty_reverse", el("reverse").checked ? 1 : 0);
+      el("state").textContent = "Decoding…";
+      if (fast) {
+        feed(audio.length);
+        return;
+      }
+      try {
+        if (!context) {
+          context = new AudioContext();
+          gain = context.createGain();
+          gain.connect(context.destination);
+        }
+        await context.resume();
+        if (!h) return;
+        gain.gain.value = el("mute").checked ? 0 : 0.55;
+        const b = context.createBuffer(1, audio.length, 8000);
+        b.copyToChannel(audio, 0);
+        node = context.createBufferSource();
+        node.buffer = b;
+        node.connect(gain);
+        const start = context.currentTime;
+        node.start();
+        el("play").textContent = "Stop";
+        timer = setInterval(
+          () => feed(Math.floor((context.currentTime - start) * 8000)),
+          45,
+        );
+      } catch (e) {
+        stop();
+        el("state").textContent = "No audio output · use Decode now";
+      }
+    }
+    clips.forEach((c, i) => {
+      let b = document.createElement("button");
+      b.textContent = c.tab;
+      b.onclick = () => select(i);
+      el("tabs").appendChild(b);
+    });
+    el("play").onclick = () => run(false);
+    el("quick").onclick = () => run(true);
+    el("mute").onchange = () => {
+      if (gain) gain.gain.value = el("mute").checked ? 0 : 0.55;
+    };
+    el("mode").onchange = clear;
+    el("hz").oninput = clear;
+    el("reverse").onchange = clear;
+    el("reset").onclick = reset;
+    el("plot").onclick = (e) => {
+      const r = el("plot").getBoundingClientRect();
+      el("hz").value = Math.round(
+        2250 - (1500 * (e.clientY - r.top)) / r.height,
+      );
+      clear();
+    };
+    select(0);
+    try {
+      globalThis.__FERRITE_FLDIGI__ = await createFldigiModule({
+        wasmBinary: bytes("FERRITE_BINARY"),
+        printErr: () => {},
+      });
+      ready = true;
+      el("play").disabled = false;
+      el("quick").disabled = false;
+      clear();
+    } catch (e) {
+      el("state").textContent = "Could not load WebAssembly";
+      console.error(e);
+    }
+  </script>
+</html>
