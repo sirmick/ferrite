@@ -366,9 +366,9 @@ fn candidates(f: &fa::Features) -> Vec<(&'static str, f64)> {
         let near = |hz: f64| (shift - hz).abs() <= (2.0 * f.res_hz).clamp(12.0, 30.0);
         if near(170.0) {
             return match f.fsk_baud {
-                Some(b) if b == 100.0 => vec![("rtty-100-170", dial)],
-                Some(b) if b == 75.0 => vec![("rtty-75-170", dial)],
-                Some(b) if b == 50.0 => vec![
+                Some(100.0) => vec![("rtty-100-170", dial)],
+                Some(75.0) => vec![("rtty-75-170", dial)],
+                Some(50.0) => vec![
                     ("rtty-50-170", dial),
                     ("rtty-45-170", dial),
                     ("rtty-45-170-rev", dial),
