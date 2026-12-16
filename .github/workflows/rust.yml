@@ -15,7 +15,8 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A cold native + release build reached 20 minutes before wasm32 ran.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         # No `lfs: true`: the per-mode off-air fixtures (tests/modes/*/
