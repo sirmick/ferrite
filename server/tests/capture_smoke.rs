@@ -175,6 +175,8 @@ async fn wideband_iq_capture_completes_reuses_source_and_reads_sidecar() {
     let job0 = serde_json::to_value(&job).unwrap();
     assert_eq!(job0["status"], "running", "returns immediately as running");
     assert_eq!(job0["kind"], "iq");
+    assert_eq!(job0["phase"], "preparing");
+    assert!(job0["source_center_hz"].is_null());
     let job_id = job0["job_id"].as_str().expect("job_id").to_string();
 
     // Poll to done — no fixed sleeps. Generous deadline (load + 0.6 s
@@ -195,6 +197,9 @@ async fn wideband_iq_capture_completes_reuses_source_and_reads_sidecar() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
 
+    assert_eq!(final_job["phase"], "done");
+    assert_eq!(final_job["source_center_hz"], 100_000_000.0);
+    assert!(final_job["recording_at"].is_number());
     // The recording landed with real IQ.
     assert_eq!(final_job["output_path"], iq.to_string_lossy().as_ref());
     let bytes = std::fs::read(&iq).expect("cf32 written");

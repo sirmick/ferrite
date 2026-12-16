@@ -171,12 +171,13 @@ pub fn read(root: &Path, q: &Query) -> Value {
     }
     let mut lines = Vec::new();
     let mut scanned = 0usize;
+    let mut quality_counts = std::collections::BTreeMap::<String, usize>::new();
     for d in days {
         let Ok(text) = std::fs::read_to_string(root.join(kind).join(format!("{d}.jsonl"))) else {
             continue;
         };
         for l in text.lines() {
-            let Ok(v) = serde_json::from_str::<Value>(l) else {
+            let Ok(mut v) = serde_json::from_str::<Value>(l) else {
                 continue;
             };
             let at = v["data"]["started_ms"]
@@ -192,6 +193,12 @@ pub fn read(root: &Path, q: &Query) -> Value {
                 .is_some_and(|n| !v["data"].to_string().to_lowercase().contains(n))
             {
                 continue;
+            }
+            if let Some(data) = v.get_mut("data") {
+                crate::decoder_store::annotate_speech(kind, data);
+                if let Some(label) = data["speech_quality"]["label"].as_str() {
+                    *quality_counts.entry(label.to_owned()).or_default() += 1;
+                }
             }
             lines.push(v);
         }
@@ -213,6 +220,7 @@ pub fn read(root: &Path, q: &Query) -> Value {
         "until_ms": until,
         "in_window": scanned,
         "matched": matched,
+        "quality_counts":quality_counts,
         "returned": lines.len(),
         "truncated": lines.len() < matched,
         "records": lines,
@@ -298,6 +306,8 @@ mod tests {
         let last = read(&root, &q(Some("engine"), 1));
         assert_eq!(last["returned"], 1);
         assert_eq!(last["truncated"], true);
+        assert_eq!(last["quality_counts"]["fragment"], 1);
+        assert_eq!(last["quality_counts"]["candidate"], 1);
         assert_eq!(
             last["records"][0]["data"]["text"],
             "Engine 34 back in service"

@@ -103,7 +103,7 @@ hammer there.
 
 ## Modes & test maturity
 
-Thirty-plus shipped flowgraph presets. **Coverage** legend: **fixture** =
+See the [live and replay coverage matrix](../analysis/modes.md) for field evidence. **Coverage** legend: **fixture** =
 e2e replays a real/known IQ or audio capture and asserts decoded output;
 **loopback** = synthetic modulate→demod→analyze e2e; **contract** =
 compose/split/instantiate + chunk-invariance/glitch/rate-drift guards;
@@ -125,10 +125,12 @@ browser-path e2e (not just node-side).
 | FT8 / FT4 | `ft8-ft8`, `ft8-ft4` (variants) | digital | fixture (`ft8_e2e`, ft8_lib) + **browser** (`ft8BrowserE2E`) |
 | WSPR | `wspr` | digital | fixture (`wspr_e2e`, wsprd → `K1JT FN20 20`) + **browser** (`wsprBrowserE2E`) |
 | RTTY / PSK31 / CW / MT63 / Olivia / Contestia / DominoEX / Throb / NAVTEX | `rtty`, `psk31`, `mt63`, `throb`, `dominoex`, `contestia`, `olivia`, `navtex` | digital (fldigi) | fixture (`fldigi_modes_e2e`, real samples) + loopback (`fldigi_e2e`) + **browser** (`fldigiBrowserE2E`) |
-| RSID auto-mode | `rsid` | digital (fldigi) | fixture (`fldigi_auto_e2e` — RSID hot-swap + decode) |
+| RSID auto-mode | `rsid` | digital (fldigi) | fixture (`fldigi_auto_e2e` — encoded identifier through USB, hot-swap and decode) |
 | Combined HF digital | `digital-hf-20m` | digital | contract |
 | NOAA WX + EAS/SAME | `nwr` | hazard | fixture (`eas_e2e`) |
-| DTMF | `dtmf-e2e` | tones | fixture (`dtmf_e2e`, `dtmf_cross_env`) |
+| [DTMF](https://www.sigidwiki.com/wiki/Dual_Tone_Multi_Frequency_%28DTMF%29) | `dtmf` (FM), `dtmf-e2e` (synthetic AM) | tones | FM IQ through the shipped graph, four ordered digits and a single-tone negative control |
+| Weather fax | `wefax` | image | [Off-air chart and replay](../tests/modes/wefax/README.md) |
+| P25 trunking | `trunk-p25` | digital voice | [Live control channels](../analysis/2026-12-13-1851-san-jose/README.md) and [voice](../analysis/2026-12-13-1905-san-jose/README.md) |
 | rtl_433 ISM | `rtl433-433` | digital | fixture (`rtl433_e2e`, real Acurite CU8) |
 | DMR (metadata + voice) | `dmr` | digital voice | fixture (`dmr_e2e`, real 441.850 MHz capture, dsd-fme as oracle) |
 | P25 / NXDN / D-STAR / YSF | `dsd-fme` | digital voice (helper) | unit (`dsd_helper` line parser); needs `dsd-fme` installed |

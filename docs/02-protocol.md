@@ -155,7 +155,14 @@ Just the `src` placeholder's resolved config:
               "gain_db": 30.0, "agc": false } }
 ```
 
-PATCH body shape mirrors GET. Same `ReconfigureResponse` as above. This is
+PATCH body shape mirrors GET. The response adds `config_changed` to
+`ReconfigureResponse`. This compares the effective source after policy
+with the previous configuration. A stopped edit returns
+`{config_changed:true, applied:false, noop:false}`. Repeating it unchanged
+returns `{config_changed:false, applied:false, noop:true}`. The `applied`
+field describes live pipeline reconfiguration.
+
+This is
 the right surface for "swap to a different SDR" or for a raw source-LO
 write that intentionally bypasses the DC-spike dodge (the "low-level
 escape hatch" half of D26 below). The high-level "listen at this
@@ -613,6 +620,7 @@ request structs; the descriptions below are what `tools/list` returns.
 | `emitters` / `label_emitter` | `GET /api/emitters` · `POST /api/emitters/:id` | The persisted emitter list (both detectors merged, numbered, with band / level / first-last seen / status) and labelling — the AI's memory of the band. Unlabelled emitters below the station's SNR cutoff are hidden (`min_snr_db` overrides). CLI: `emitters [--status --lo --hi --sort --min-snr]`, `label-emitter <id> [label] [--status]`. |
 | `emitter_settings` | `GET/POST /api/emitters/config` · `POST /api/emitters/prune` | The list's hygiene policy (store kind `emitter_config`, shared + persisted): `min_snr_db` (default 15 — weaker detections found nothing, weaker unlabelled emitters are hidden), `tentative_ttl_ms` (seen-once emitters expire, 10 min), `forget_after_ms` (unseen ones are forgotten, 7 d); the tracker prunes once a minute, `prune` also drops below-cutoff ones now. Labelled / ignored emitters are never pruned. CLI: `emitter-settings [--min-snr --tentative-min --forget-days --prune]`. |
 | `inspect` | `POST /api/inspect` | Characterise one signal: `{emitter_id | freq_hz, width_hz?, secs?, snapshot?, force?, restore?}` tunes the receiver there (lease like `tune`), records IQ and returns `features` (centre, 99 % occupied width, peak / power / floor / SNR, `tones` + `fsk_shift_hz`, `keyed` / `duty` / `bursts` / `envelope_period_s`, `envelope_cv` / `constant_envelope`, `hint`), the span's spectrogram (`png_b64` — the MCP tool returns it as an image) and an `analysis` record (tool `inspect`); the headline is stored on the emitter. CLI: `inspect [<freq>] [--emitter N --width --secs --force --restore --png out.png]`. |
+| `trunk` | `GET/POST/DELETE /api/trunk` · `GET /api/trunk/systems` | Use `action="systems"` to list available sites. Actions `start`, `status` and `stop` manage a session. Status includes [control and worker health](#radio-mode-diagnostics). |
 | `sweep` | `POST /api/sweep` | Spectrum analyzer over any range (steps the radio ~7.6 MHz at a time, ~55 ms/step): per-step floor, emitters with occupied width / duty / bursty, max-hold profile. Each step uses the station profile's antenna / gain for its band (`front_end` segments in the result); `antenna` / `gain_db` override, `station:false` ignores the profile. Takes the radio (`force` / `restore`). CLI: `sweep [<lo> <hi>] [--passes --rbw --antenna --gain --no-station --force --restore]`. |
 | `listen` | `POST /api/listen` | `{freq_hz, preset?, antenna?, gain_db?, agc?, station?, secs?, force?}`: load the preset if it changes, apply the station profile's front end for the frequency (overrides win), tune, start. With `secs`: `{decodes:{count, by_kind, recent}, health:{block: …}, verdict}` — `health` is each decoder's flowdiag report over the window (`_cum` counters as deltas), the verdict separates no samples / nothing above the floor / can't sync / syncs-but-no-decodes. Lands as an `analysis` record. CLI: `listen <freq> [--preset --secs --antenna --gain --agc --no-station --force]`. |
 | `decode` | `POST /api/decode` | `{preset, snapshot? \| path?, freq_hz?, speed?}`: play a kept snapshot or a `.cf32` capture (sidecar gives rate / centre; under the captures dir or /tmp/ferrite-captures) through a decoder preset in a separate short-lived runtime (all node-side, no audio, 4× real time) and report decodes, health and a verdict like `listen`. The live pipeline is untouched. Refuses FT8 / WSPR (wall-clock slots) and fldigi modes (process-global state). CLI: `decode <preset> --snapshot ID \| --path FILE [--freq --speed]`. |
@@ -641,7 +649,141 @@ request structs; the descriptions below are what `tools/list` returns.
 Mutating tools accept an optional `note` (the "why") that the daemon
 surfaces under `ai::activity` for the UI's transcript panel.
 
-Captures are async: `start_capture_*` returns a `job_id`; wait with
+### Trying CW and RTTY on a snapshot
+
+`inspect` returns measured features and a bounded list of candidate
+presets and USB dial frequencies. For a suspected keyboard signal, use
+a narrow span. Supply an existing snapshot to avoid retuning.
+
+```sh
+ferrite-ctl inspect 14.0715M --snapshot "$SNAPSHOT_ID" --width 320 --try-decode
+```
+
+For MCP or `POST /api/inspect`, set `try_decode: true`. The default is
+measurement only. With that flag, the daemon tries up to three matching
+presets concurrently on the same IQ in isolated decoder processes.
+A live inspect still tunes and records once. No additional tuning occurs
+for the attempts. If no candidate fits, `attempts` is empty.
+
+- A narrow, repeatedly keyed tone suggests CW at a 700 Hz audio offset.
+- Two alternating tones suggest FSK. The arithmetic midpoint gives
+  `fsk_center_hz` even when one tone dominates. The USB dial is 1500 Hz
+  below that midpoint. The phase discriminator estimates `fsk_baud`
+  from transition intervals against 45.45, 50, 75 and 100 baud. A weak
+  timing fit leaves the rate unknown. A 170 Hz pair can trigger both
+  amateur RTTY polarities. Shifts of 425 and 850 Hz have separate presets.
+- Additional HF candidates use bandwidth, tone counts, keying and
+  envelope shape. These include BPSK31, Olivia and Contestia 8/500,
+  DominoEX 16 in both orientations, THROB4 and MT63 1000L/S. Start
+  with an expected width near 650 Hz for multitone modes. Nearby
+  signals can merge and a preamble can look like a two-tone signal.
+  The returned attempts put word-group evidence first, then sort by
+  word and character counts. This ranking has no checksum.
+- Each attempt has a 256-character preview, a truncation flag and
+  evidence (`empty`, `fragment`, or `word_groups`). Word groups require
+  three alphanumeric groups of at least three characters each and at
+  least twelve non-whitespace characters overall. These are readability
+  cues only. No candidate is automatically verified. Cross-check the
+  content or repeat on a fresh window.
+
+### Speech review
+
+The `transcribe` and `trunk_text` records carry `speech_quality` with
+`label`, `words`, `reasons` and `verified: false`. The transcript history
+response includes `quality_counts` over all matching rows before the
+result limit. Older history is annotated when read.
+
+- `empty` has no alphanumeric words.
+- `review` flags non-speech markers, heavy repetition, mostly isolated
+  characters, very little voiced audio or unusually many words per
+  voiced second. The last two checks need `voiced_s`.
+- `fragment` contains fewer than five words and no warning.
+- `candidate` has at least five words and no warning.
+
+These are text and duration heuristics. Fluent recognition errors can
+pass and short accurate replies can be fragments. The labels preserve
+the original text. Verify sensitive details against audio.
+
+### Sweep results
+
+Each bin is compared with that step’s median in the same pass. The
+strongest per-pass excess determines the cluster peak and `peak_db`.
+Duty uses the same threshold. The absolute max-hold `level_dbfs` can
+come from another pass. A uniform change in gain should not create a
+band-wide peak.
+
+`total_peaks` counts above-threshold clusters before the cap. The length
+of `peaks` is `returned_peaks`. When `truncated` is true, increase
+`max_peaks` (up to 200) or narrow the sweep. The count refers to the
+steps actually measured. Check `complete` separately.
+
+Each peak carries its step’s receiver `center_hz`. To check for receiver
+artifacts, repeat a sweep within five minutes with a shifted center and
+overlapping coverage. The daemon compares consecutive complete,
+untruncated sweeps with identical reported RBW and at least two passes.
+Keep the antenna and gain unchanged for the clearest comparison.
+
+A `possible_artifact` flag means both peaks were present on at least
+80% of passes. The center moved by at least six bins and one previous
+peak matched the new receiver-relative offset within two bins. Both
+positions must fall inside the overlap and a matching fixed signal
+at either frequency vetoes the flag. The result includes the prior
+analysis ID, prior peak and center frequencies, and offset error in Hz.
+Peaks remain in the list. This check can miss intermittent signals and
+higher-order mixing products. A coincidental match is possible.
+
+### Radio mode diagnostics
+
+`sweep(restore=true)` validates the range before tuning. After entering
+the analyzer, the daemon handles receiver restoration even on measurement
+failure or client disconnect. The previous running or stopped state is
+preserved. A second concurrent measurement gets `409 RADIO_BUSY`. A
+restoration failure returns `SWEEP_RESTORE_FAILED`. If another mode
+takes over, a sweep leaves that mode alone. With restoration disabled
+the analyzer stays active.
+
+`trunk(action="status")` returns `health` alongside the system and call
+summary. `control` is `locked` for three seconds after a valid control
+block on the current tuning. Silence after that gives `lost`. An unverified
+tuning is `acquiring` or `hunting` when cycling candidates. Check
+`last_valid_age_s` (sample time) and `age_ms` (diagnostic age) separately.
+Only current-epoch diagnostics from this session qualify. Older than
+five seconds gives `stale`. Other states are `pending`, `stopped` and
+`inactive`.
+
+`workers` is `disabled` in metadata-only mode, `idle` without carriers,
+`running` with all helpers alive or `degraded` if any are missing.
+Compare changes in `tsbk_ok_cum`, `tsbk_bad_cum`, `skipped_window_cum`,
+`skipped_busy_cum` and `skipped_enc_cum` across polls of the same block.
+Cumulative counters can reset when the pipeline rebuilds.
+
+### Listening windows and captures
+
+For a timed `listen`, `decodes.count` counts distinct retained events.
+The `unit` is `events`. Decoder health can count other units such as
+characters or completed slots. Neither an event nor a character proves
+intelligible copy. `returned` counts the newest records in `recent` (up to
+20). When `truncated` is true, fetch the retained log for each kind
+using the exclusive lower and inclusive upper bounds in the response.
+
+```text
+decodes(kind="fldigi", since_seq=100, through_seq=146, limit=0)
+ferrite-ctl decodes --kind fldigi --since-seq 100 --through-seq 146 --limit 0
+```
+
+These bounds filter `recent`. The `current` table is a live snapshot.
+Evicted records cannot be recovered from the store. Check the returned
+count against `by_kind` before treating the window as complete.
+
+Async capture jobs keep `status="running"` during both setup and recording.
+While `phase="preparing"`, the shared source can still describe the previous
+tuning. After the recording patch succeeds, `phase="recording"` includes
+`recording_at` (Unix ms) and the configured `source_center_hz` when available.
+This is the source LO. For a narrowband channel, use the sidecar's center.
+For wideband IQ the final job takes its center from the finalized sidecar
+when available. Check the final sample count before publishing results.
+
+`start_capture_*` returns a `job_id`. Wait for a terminal state with
 `await_events(kind="jobs/<job_id>", include_retained=true,
 filter={"status":["done","failed","interrupted"]})` — the job record
 carries `output_path` and the sidecar. `status` includes `health`. The

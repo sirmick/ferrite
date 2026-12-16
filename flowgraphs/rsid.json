@@ -5,7 +5,8 @@
   "label": "RSID (automatic digital-mode ID)",
   "description": "Auto digital-mode decoder \u2014 fldigi's RSID detector hot-swaps to whatever mode (RTTY/PSK/Olivia/\u2026) is announced on the band.",
   "ai_notes": "RSID auto digital-mode detect (vendored fldigi, FldigiAuto block). Starts in rtty45; on an RSID burst it rebuilds the inner modem to the detected mode in place (same block id/wiring) and logs the switch to `decoder::rsid`. Decoded text: `tail decoder --category fldigi`; detections: `tail decoder --category rsid`. Best on busy digimode watering holes (USB): 14.070\u201314.100 / 7.040\u20137.100 / 3.580\u20133.600 / 10.130\u201310.150 / 21.070\u201321.100 / 28.070\u201328.120 MHz. Output is continuous (no slots); many ops send RSID before each over, so detections are bursty \u2014 wait for activity. Weak copy is usually antenna/AGC, not the detector \u2014 fixed gain + AGC off helps on quiet bands. Not every mode RSIDs; silent operators won't auto-switch.",
-  "signal_wiki_url": "https://www.sigidwiki.com/wiki/RSID",
+  "signal_wiki_url": "https://www.w1hkj.org/FldigiHelp/id_configuration_page.html",
+  "signal_wiki_image": "samples/sigidwiki/images/ferrite-rsid.png",
   "environments": [
     "node",
     "browser"

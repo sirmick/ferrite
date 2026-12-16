@@ -2,7 +2,7 @@
 
 **Tune a software-defined radio from your browser.** Watch the waterfall, listen to a broadcast, transcribe speech locally or decode digital signals. Connect an AI assistant over MCP to operate the same receiver and inspect the results.
 
-[Try a recording](#decode-a-recording) · [Connect a radio](#listen-live) · [Read the sweeps](docs/field-notes.md) · [Decoder coverage](docs/reference.md#modes--test-maturity)
+[Try a recording](#decode-a-recording) · [Connect a radio](#listen-live) · [Listening ledger](analysis/README.md) · [Mode coverage](analysis/modes.md) · [Ranked fixes](analysis/README.md#ranked-fixes) · [Decoder coverage](docs/reference.md#modes--test-maturity)
 
 ![Ferrite tuned to 106.5 MHz in San Jose with the AI panel showing three FM station IDs](docs/images/field/fm.png)
 
@@ -12,6 +12,7 @@
 
 | Start with | Look for | Example from San Jose |
 |---|---|---|
+| CW (Morse) | Contest exchanges and beacon IDs | [Three recordings and decoded text](analysis/hf-hunt-2026-12-13/README.md) |
 | FM broadcast | Station IDs and changing RadioText | [Three stations on a discone](docs/field-notes.md#three-fm-stations) |
 | Weather radio | Live speech transcription | [Wind speeds from 162.400 MHz](docs/field-notes.md#weather-radio) |
 | FT8 and FT4 | Timed messages, signal reports and grid squares | [20 m and 40 m side by side](docs/field-notes.md#two-amateur-bands) |
@@ -47,6 +48,25 @@ curl -fsS http://127.0.0.1:12001/api/decode \
 ```
 
 We got `{"ft8": 8}` across three slots. The [fixture test](tests/modes/ft8-ft8/expect.json) expects at least six. If the file cannot be opened, check that the daemon started in the repository root and that Git LFS downloaded the WAV on that host.
+
+### Choosing a recording format
+
+The HTTP decoder reads stereo PCM16 IQ WAV (left I, right Q) or raw
+`.cf32`. Keep the JSON sidecar alongside the recording. For example,
+`fixture.wav` and `fixture.json` share a stem. Include `center_freq_hz`
+and `sample_rate_hz`. FT8, FT4 and WSPR also need the UTC time of the
+first sample in `start_unix_ms`.
+
+For demodulated FT8 or FT4 audio, use the standalone CLI with a mono
+12 kHz PCM16 WAV beginning on a slot boundary. It reads consecutive
+15 s or 7.5 s slots from the start of the file. No daemon or sidecar is
+required.
+
+```bash
+cargo build -p ferrite-blocks --features ft8 --bin decode-ft8-wav
+target/debug/decode-ft8-wav ft8-audio.wav
+target/debug/decode-ft8-wav --ft4 ft4-audio.wav
+```
 
 ## Listen live
 
@@ -87,7 +107,18 @@ Explorer can retune the shared receiver. Chat provides a tool-free conversation.
 **Network access**
 The development script exposes the UI and receiver API on all interfaces. Keep these services on a trusted network. The standalone command above binds HTTP to loopback.
 
-## Share a listening report
+## Autonomous discovery
+
+[Run a local survey](tools/discovery/README.md) to compare sampled
+occupancy across six amateur bands. The worker records SQLite history,
+ranks narrow HF signals and tries matching decoders on the same IQ.
+It releases the receiver between rounds.
+
+## Listening ledger
+
+[Browse all sessions](analysis/README.md) · [See ranked fixes](analysis/README.md#ranked-fixes) · [Add a session](analysis/README.md#add-a-session)
+
+### Share a listening report
 
 What did your antenna pick up? Include the UTC window, broad region, antenna, frequency, preset, gain and what the decoder actually returned. A failed lock with settings is useful too. Remove device serials, precise locations and private traffic. See [Contributing](CONTRIBUTING.md).
 

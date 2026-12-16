@@ -180,7 +180,10 @@ mod tests {
         let dir = tmpdir("jobs");
         let a = DecoderStore::new();
         a.apply("jobs", json!({"job_id": "cap-1", "status": "done"}));
-        a.apply("jobs", json!({"job_id": "cap-2", "status": "running"}));
+        a.apply(
+            "jobs",
+            json!({"job_id": "cap-2", "status": "running", "phase":"recording"}),
+        );
         save(&a, &store_path(&dir)).unwrap();
 
         let b = DecoderStore::new();
@@ -188,6 +191,7 @@ mod tests {
         let jobs = &b.snapshot().kinds["jobs"];
         assert_eq!(jobs.current["cap-1"].data["status"], "done");
         assert_eq!(jobs.current["cap-2"].data["status"], "interrupted");
+        assert_eq!(jobs.current["cap-2"].data["phase"], "interrupted");
         std::fs::remove_dir_all(dir).ok();
     }
 

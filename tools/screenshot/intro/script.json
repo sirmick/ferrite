@@ -1,0 +1,77 @@
+{
+  "title": "Ferrite in three minutes",
+  "voice": {
+    "model": "kokoro-multi-lang-v1_0",
+    "speaker": "af_heart",
+    "sid": 3,
+    "speed": 1.0
+  },
+  "scenes": [
+    {
+      "id": "title",
+      "hold_s": 4,
+      "text": ""
+    },
+    {
+      "id": "connect",
+      "text": "Ferrite runs on a small server with the radio attached. You connect from any browser. Here we pick the SDRplay R S P dx.",
+      "min_s": 12
+    },
+    {
+      "id": "controls",
+      "text": "Along the top are the radio's main controls: the frequency, which you can type or scroll digit by digit; the gain; and the antenna. Further settings, like sample rate and per-stage gain, are in Input.",
+      "min_s": 18
+    },
+    {
+      "id": "specan",
+      "text": "Spectrum mode sweeps the radio across a wide range, wider than it can see at once, and stitches the picture together.",
+      "min_s": 20
+    },
+    {
+      "id": "emitters",
+      "text": "Each peak becomes an emitter: its frequency, its strength, and whether it's steady or bursty. A worklist of what's on the air.",
+      "min_s": 14
+    },
+    {
+      "id": "receiver",
+      "text": "Receiver mode is where you listen. Click a signal on the waterfall, and Ferrite tunes to it.",
+      "min_s": 15
+    },
+    {
+      "id": "fm",
+      "text": "Broadcast F M, with the station's R D S name, and a live transcript: the speech is turned into text as it's spoken.",
+      "min_s": 25
+    },
+    {
+      "id": "bands",
+      "text": "The Bands panel is a map of the radio spectrum. One click on plus R X tunes, and loads the right receiver. Here, NOAA Weather Radio.",
+      "min_s": 16
+    },
+    {
+      "id": "noaa",
+      "text": "Weather radio. The forecast, and any warnings, transcribed and logged.",
+      "min_s": 18
+    },
+    {
+      "id": "catalog",
+      "text": "The catalog has a receiver for everything Ferrite decodes: aircraft, ships, weather fax, digital modes, and trunked radio.",
+      "min_s": 16
+    },
+    {
+      "id": "shortwave",
+      "text": "Shortwave reaches across oceans.",
+      "min_s": 16
+    },
+    {
+      "id": "settings",
+      "text": "Settings cover noise reduction, audio, and your station's location.",
+      "min_s": 12
+    },
+    {
+      "id": "outro",
+      "text": "Ferrite. Listen to everything.",
+      "tail_s": 2,
+      "min_s": 6
+    }
+  ]
+}

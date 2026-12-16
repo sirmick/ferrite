@@ -134,6 +134,8 @@ export interface ReconfigureResponse {
   changes: ParamChange[];
   structural_count: number;
   noop: boolean;
+  /** Effective source configuration changed, including while stopped. */
+  config_changed?: boolean;
   /** Present on `PATCH /api/source` when the source is a SoapySource
    *  and the pipeline is running. `undefined` otherwise. */
   source_readback?: SoapyReadback;

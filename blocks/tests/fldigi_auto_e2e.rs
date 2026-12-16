@@ -2,18 +2,9 @@
 //!
 //! `FileAudioSource(Olivia) → SsbModulator → Channelizer → SsbDemod →
 //! RealF32Resamp → FldigiAuto`, with FldigiAuto **started in the wrong
-//! mode** (`rtty45`). An RSID detection for `olivia-8-500` is injected
-//! (the shim test seam — see below); FldigiAuto must auto-switch and
-//! then decode the Olivia pangram.
-//!
-//! Scope/honesty: this validates *our* integration end to end —
-//! detection queue → `take_rsid` → `FldigiCore::switch_mode` →
-//! `FldigiAuto` re-arm → decode — exactly the path a real cRsId hit
-//! drives. It does NOT re-test fldigi's Reed-Solomon *detector*
-//! itself: that's upstream-tested vendored DSP, and exercising it
-//! would require fldigi's RS *encoder* (private in the vendored
-//! header). The injection puts the identical string a real hit
-//! queues, so everything downstream of cRsId is covered.
+//! mode** (`rtty45`). An encoded 15-symbol RSID burst goes through the
+//! same RF path as the following Olivia signal. Require both a real
+//! detector hit and successful decoding after the modem switch.
 
 #![cfg(feature = "fldigi")]
 #![allow(
@@ -95,6 +86,21 @@ fn fldigi_auto_rsid_switches_and_decodes() {
     let (audio, rate) = load_audio(rel);
     assert!((rate - A_RATE).abs() < 1.0);
 
+    // Olivia 8/500, ID 72. Frozen cRsId::Encode vector from the vendored
+    // rsid.cxx, expressed as tone numbers rather than a detected mode.
+    let symbol_samples = (A_RATE * 1024.0 / 11025.0).round() as usize;
+    let mut burst = vec![0.0_f32; 5 * symbol_samples];
+    let mut phase = 0.0_f64;
+    for k in [0, 11, 12, 9, 4, 2, 3, 7, 14, 1, 15, 5, 6, 10, 8] {
+        let hz = 1500.0 + f64::from(k - 7) * 11025.0 / 1024.0;
+        for _ in 0..symbol_samples {
+            phase += std::f64::consts::TAU * hz / A_RATE;
+            burst.push(0.5 * phase.sin() as f32);
+        }
+    }
+    burst.resize(burst.len() + 8 * symbol_samples, 0.0);
+    burst.extend_from_slice(&audio);
+
     // Full RX chain (Olivia decodes at shift = OFFSET — bias 0).
     let mut modu = SsbModulator::new(SsbModulatorParams {
         input_rate_hz: A_RATE as f32,
@@ -103,7 +109,7 @@ fn fldigi_auto_rsid_switches_and_decodes() {
         sideband: ferrite_blocks::ssb_modulator::Sideband::Usb,
     })
     .unwrap();
-    let iq = pump_real_to_iq(&mut modu, &audio);
+    let iq = pump_real_to_iq(&mut modu, &burst);
     let mut ch = Channelizer::new(ChannelizerParams::new(IQ_RATE, OFFSET, A_RATE)).unwrap();
     init_at(&mut ch, IQ_RATE);
     let chan = pump_iq_to_iq(&mut ch, &iq);
@@ -123,21 +129,13 @@ fn fldigi_auto_rsid_switches_and_decodes() {
     init_at(&mut rs, A_RATE);
     let rx = pump_real_to_real(&mut rs, &da);
 
-    // ~0.5 s of leading silence so the (wrong-mode) first chunk + the
-    // switch happen before real Olivia audio — the whole signal is
-    // then decoded in olivia mode.
-    let mut feed = vec![0.0_f32; 4_096];
-    feed.extend_from_slice(&rx);
-
+    let feed = rx;
     let mut auto = FldigiAuto::new(FldigiAutoParams {
         start_mode: "rtty45".to_string(),
         afc: true,
         rx_freq_hz: 0.0,
     })
     .unwrap();
-    // Simulate the RSID hit a transmitting station would send up front.
-    auto.inject_rsid("olivia-8-500");
-
     let (switched, text) = capture(|| {
         let mut i = 0;
         while i < feed.len() {

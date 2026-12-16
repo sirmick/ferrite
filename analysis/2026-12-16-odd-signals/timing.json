@@ -1,0 +1,7 @@
+{
+  "format": "wav-pcm-s16-iq",
+  "center_freq_hz": 2500000,
+  "start_unix_ms": 1797399796635,
+  "sample_rate_hz": 800,
+  "source": "Ferrite live 8 kS/s IQ, resampled 10:1 and normalized"
+}

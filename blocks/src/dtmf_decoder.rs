@@ -104,6 +104,7 @@ pub struct DtmfDecoder {
     block_samples_in: u32,
     /// Sample counter across the entire run — for `t_ms` timestamps.
     total_samples: u64,
+    digits: u64,
     state: State,
     /// Samples since the most recent confirmed digit was released; used
     /// to gate same-digit re-detection.
@@ -135,6 +136,7 @@ impl DtmfDecoder {
             s2: [0.0; 8],
             block_samples_in: 0,
             total_samples: 0,
+            digits: 0,
             state: State::Idle,
             samples_since_release: u64::MAX / 2,
             last_released: None,
@@ -255,6 +257,7 @@ impl DtmfDecoder {
     }
 
     fn emit_event(&mut self, digit: char, duration_ms: u64, t_ms: u64) {
+        self.digits += 1;
         // Compact JSON by hand — the payload is small and fully
         // controlled here, so pulling in serde_json for one line is
         // overkill. Newline-terminated: the sink splits on '\n'.
@@ -404,6 +407,10 @@ impl Block for DtmfDecoder {
         let mut f = [0; MAX_PORTS];
         f[0] = self.params.block_size as usize;
         Some(f)
+    }
+
+    fn health(&self) -> Option<serde_json::Value> {
+        Some(serde_json::json!({"samples_cum":self.total_samples,"decodes_cum":self.digits}))
     }
 
     fn process(&mut self, io: &mut BlockIo<'_>) -> Result<Work> {

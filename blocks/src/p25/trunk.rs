@@ -749,6 +749,8 @@ pub struct P25Trunk {
     /// Good TSBKs seen so far, and when the count last rose (block time).
     cc_ok: u64,
     cc_ok_at: f64,
+    // Unlike the hunt timer, only a valid block on this tuning sets this.
+    last_valid_cc: Option<f64>,
     rules: Rules,
     /// Each talkgroup's directory text (`tg_text`, pushed by the daemon
     /// for the system it bound), and the tiers worked out from it.
@@ -793,6 +795,7 @@ impl P25Trunk {
             playout,
             cc_ok: 0,
             cc_ok_at: 0.0,
+            last_valid_cc: None,
             rules,
             tg_text: parse_tg_text(&params_tg_text),
             tiers: std::collections::HashMap::new(),
@@ -838,6 +841,7 @@ impl P25Trunk {
     /// Re-aim the control channel at `cc_hz` for the current LO; voice
     /// carriers placed against an old LO are dropped.
     fn retune(&mut self) {
+        self.last_valid_cc = None;
         self.cc.set_shift(
             self.params.input_rate_hz,
             self.params.cc_hz - self.lo_hz + self.afc_hz,
@@ -853,6 +857,7 @@ impl P25Trunk {
         let ok = self.dec.frames.stats.tsbk_ok;
         if ok > self.cc_ok {
             self.cc_ok = ok;
+            self.last_valid_cc = Some(now);
             self.cc_ok_at = now;
             return;
         }
@@ -1452,6 +1457,13 @@ impl Block for P25Trunk {
     fn health(&self) -> Option<Value> {
         let f = self.dec.frames.stats;
         let s = self.stats;
+        let age = self.last_valid_cc.map(|t| (self.now_s() - t).max(0.0));
+        let control = match age {
+            Some(t) if t < CC_HUNT_S => "locked",
+            Some(_) => "lost",
+            None if !self.params.cc_hunt_hz.is_empty() => "hunting",
+            None => "acquiring",
+        };
         let calls: usize = self
             .carriers
             .values()
@@ -1460,6 +1472,9 @@ impl Block for P25Trunk {
         Some(json!({
             "lo_hz": self.lo_hz,
             "cc_hz": self.params.cc_hz,
+            "control": control,
+            "last_valid_age_s": age,
+            "voice_enabled": self.params.voice,
             "cc_offset_hz": self.params.cc_hz - self.lo_hz,
             "afc_hz": (self.afc_hz * 10.0).round() / 10.0,
             "afc_ppm": if self.params.cc_hz > 0.0 { (self.afc_hz / self.params.cc_hz * 1e8).round() / 100.0 } else { 0.0 },
@@ -1795,6 +1810,24 @@ mod tests {
         take(&mut p, 1_000);
         p.gc(12.0);
         assert!(p.talks.is_empty());
+    }
+
+    #[test]
+    fn control_health_tracks_valid_blocks_independently_of_voice() {
+        let mut t = P25Trunk::new(P25TrunkParams {
+            voice: false,
+            ..P25TrunkParams::default()
+        })
+        .unwrap();
+        assert_eq!(t.health().unwrap()["control"], "acquiring");
+        t.dec.frames.stats.tsbk_ok += 1;
+        t.hunt_cc();
+        assert_eq!(t.health().unwrap()["control"], "locked");
+        assert_eq!(t.health().unwrap()["voice_enabled"], false);
+        t.samples += (4.0 * t.params.input_rate_hz) as u64;
+        assert_eq!(t.health().unwrap()["control"], "lost");
+        t.retune();
+        assert!(t.health().unwrap()["last_valid_age_s"].is_null());
     }
 
     #[test]

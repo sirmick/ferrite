@@ -100,6 +100,8 @@ pub struct CaptureJob {
     duration_s: f64,
     /// Unix ms — set when the job is registered.
     started_at: u128,
+    recording_at: Option<u128>,
+    source_center_hz: Option<f64>,
     /// Unix ms — set when the task leaves `Running`.
     finished_at: Option<u128>,
     /// Sidecar JSON the recording block wrote next to `output_path`;
@@ -123,7 +125,15 @@ impl Serialize for CaptureJob {
             JobStatus::Done => ("done", None),
             JobStatus::Failed { error } => ("failed", Some(error.as_str())),
         };
-        let mut st = s.serialize_struct("CaptureJob", 10)?;
+        let mut st = s.serialize_struct("CaptureJob", 13)?;
+        let phase = match self.status {
+            JobStatus::Running if self.recording_at.is_none() => "preparing",
+            JobStatus::Running => "recording",
+            _ => status,
+        };
+        st.serialize_field("phase", phase)?;
+        st.serialize_field("recording_at", &self.recording_at)?;
+        st.serialize_field("source_center_hz", &self.source_center_hz)?;
         st.serialize_field("job_id", &self.job_id)?;
         st.serialize_field("kind", &self.kind)?;
         st.serialize_field("status", status)?;
@@ -215,12 +225,24 @@ impl CaptureRegistry {
             output_path: out.display().to_string(),
             duration_s,
             started_at: now_ms(),
+            recording_at: None,
+            source_center_hz: None,
             finished_at: None,
             sidecar: None,
             live_decodes: None,
         };
         self.upsert(job.clone()).await;
         job
+    }
+
+    /// The task owns transitions. Publish the recording LO only after the
+    /// tune and recording patch succeed. Narrowband IQ has a separate dial.
+    async fn recording(&self, id: &str, at: u128, source: &SourceConfig) {
+        if let Some(mut job) = self.get(id).await {
+            job.recording_at = Some(at);
+            job.source_center_hz = source.params.get("center_freq_hz").and_then(Value::as_f64);
+            self.upsert(job).await;
+        }
     }
 
     /// Mark a job `Done`/`Failed`, attach the sidecar, stamp
@@ -243,6 +265,11 @@ impl CaptureRegistry {
         if let Some(mut j) = existing {
             j.status = status;
             j.finished_at = Some(now_ms());
+            if let Some(side) = &sidecar {
+                if side["wideband"] == true {
+                    j.source_center_hz = side["center_freq_hz"].as_f64().or(j.source_center_hz);
+                }
+            }
             j.sidecar = sidecar;
             j.live_decodes = live_decodes;
             // Close the loop on the operator's AI transcript. The
@@ -316,7 +343,7 @@ pub struct CaptureIqReq {
     #[serde(default)]
     pub out: Option<String>,
     /// IQ only. `false` = non-disruptive live narrowband tee; `true` =
-    /// full-rate wideband `Source → FileIqSink` (needs `freq_hz`).
+    /// full-rate hardware tee (or a forced software preset swap).
     #[serde(default)]
     pub wideband: bool,
     #[serde(default)]
@@ -509,8 +536,7 @@ async fn run_live_capture(
     out_path: PathBuf,
 ) {
     let path_str = out_path.display().to_string();
-    let mut started = now_ms();
-    let result: Result<(), String> = async {
+    let result: Result<(u128, SourceConfig), String> = async {
         if let (Some(_), Some(mode)) = (freq_hz, state.mode_active().await) {
             return Err(format!(
                 "{} owns the radio — capture without a frequency (records the mode's \
@@ -540,7 +566,8 @@ async fn run_live_capture(
                 .map_err(|e| format!("auto-start pipeline: {e:#}"))?;
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
-        started = now_ms();
+        let record_source = state.get_source().await;
+        let started = now_ms();
         state
             .apply_block_params(
                 &block,
@@ -548,29 +575,47 @@ async fn run_live_capture(
             )
             .await
             .map_err(|e| format!("start recording on `{block}`: {e:#}"))?;
+        state
+            .captures()
+            .recording(&job_id, started, &record_source)
+            .await;
         tokio::time::sleep(Duration::from_secs_f64(duration_s + 0.5)).await;
         // Belt-and-braces stop in case a missed tick left it recording.
         let _ = state
-            .apply_block_params(&block, json!({ "record_path": "" }))
+            .apply_block_params(
+                &block,
+                json!({ "record_path": "", "record_max_seconds": 0.0 }),
+            )
             .await;
-        Ok(())
+        Ok((started, record_source))
     }
     .await;
-    let (sidecar, live) = if result.is_ok() {
+    let (started, record_source) = match result {
+        Ok(pair) => pair,
+        Err(error) => {
+            state
+                .captures()
+                .finish(&job_id, Err(error), None, None)
+                .await;
+            return;
+        }
+    };
+    let (sidecar, live) = {
+        let start_ms = u64::try_from(started).unwrap_or(u64::MAX);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // + 1 s: a record is folded after its decoder finished the burst,
         // so a burst at the very end of the recording lands just past it.
-        let end = started as u64 + (duration_s * 1e3) as u64 + 1_000;
+        let end = start_ms
+            .saturating_add((duration_s * 1e3) as u64)
+            .saturating_add(1_000);
         (
-            stamp_sidecar(&out_path, started, &state.get_source().await).await,
-            Some(live_decodes_json(&state, started as u64, end)),
+            stamp_sidecar(&out_path, started, &record_source).await,
+            Some(live_decodes_json(&state, start_ms, end)),
         )
-    } else {
-        (None, None)
     };
     state
         .captures()
-        .finish(&job_id, result, sidecar, live)
+        .finish(&job_id, Ok(()), sidecar, live)
         .await;
 }
 
@@ -621,6 +666,10 @@ async fn run_preset_capture(
             .start()
             .await
             .map_err(|e| format!("start pipeline: {e:#}"))?;
+        state
+            .captures()
+            .recording(&job_id, started, &record_source)
+            .await;
         tokio::time::sleep(Duration::from_secs_f64(duration_s + 0.5)).await;
         state.stop().await;
         Ok(())
@@ -674,7 +723,7 @@ impl AppState {
     }
 
     /// `POST /api/capture/iq`. Non-wideband tees the live post-channelizer
-    /// stream; wideband swaps in `capture_fm` for a full-rate slice.
+    /// stream. Wideband tees the hardware source or swaps on software.
     pub async fn start_capture_iq(&self, req: CaptureIqReq) -> Result<CaptureJob, CaptureError> {
         validate_duration(req.duration_s)?;
         if req.wideband {
@@ -1073,6 +1122,33 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn capture_reports_setup_then_recording_and_final_lo() {
+        let jobs = CaptureRegistry::new();
+        let job = jobs
+            .register(CaptureKind::Iq, Path::new("test.iq"), 1.0)
+            .await;
+        assert_eq!(json!(job)["phase"], "preparing");
+        assert!(json!(job)["source_center_hz"].is_null());
+        let mut source = live_rspdx();
+        source.params["center_freq_hz"] = json!(14_000_000);
+        jobs.recording(&job.job_id, 123, &source).await;
+        let active = json!(jobs.get(&job.job_id).await);
+        assert_eq!(active["status"], "running");
+        assert_eq!(active["phase"], "recording");
+        assert_eq!(active["source_center_hz"], 14_000_000.0);
+        jobs.finish(
+            &job.job_id,
+            Ok(()),
+            Some(json!({"wideband":true,"center_freq_hz":14_000_001})),
+            None,
+        )
+        .await;
+        let done = json!(jobs.get(&job.job_id).await);
+        assert_eq!(done["phase"], "done");
+        assert_eq!(done["source_center_hz"], 14_000_001.0);
+    }
 
     fn live_rspdx() -> SourceConfig {
         SourceConfig {

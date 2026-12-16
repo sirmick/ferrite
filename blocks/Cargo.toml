@@ -141,3 +141,8 @@ required-features = ["soapysdr"]
 [[example]]
 name              = "rate_switch_spike"
 required-features = ["soapysdr"]
+
+[[bin]]
+name = "decode-ft8-wav"
+path = "src/bin/decode_ft8_wav.rs"
+required-features = ["ft8"]

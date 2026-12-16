@@ -4,7 +4,7 @@
   "category": "HF digital modes",
   "label": "DominoEX",
   "description": "DominoEX \u2014 incremental-FSK MFSK, robust against multipath and mistuning; HF NVIS and weak-signal chat.",
-  "ai_notes": "DominoEX (incremental MFSK / IFK+, vendored fldigi dominoex core). dominoex16 default; variants via DominoexDemod mode: dominoex4/8/11/16/22/44. Activity ~14.070\u201314.078 MHz and on NVIS nets. Tune dial \u2248 signal \u2212 1500 Hz; tolerant of mistuning. Output: `tail decoder --category fldigi`.",
+  "ai_notes": "DominoEX (incremental MFSK / IFK+, vendored fldigi dominoex core). dominoex16 default; variants via DominoexDemod mode: dominoex4/8/11/16/22/44. Activity ~14.070\u201314.078 MHz and on NVIS nets. Tune dial \u2248 signal \u2212 1500 Hz; tolerant of mistuning. Output: `tail decoder --category fldigi`. Compare the 16 and 16-rev variants on the same snapshot when the tone order is unknown. A coherent repeated phrase is stronger evidence than a character count.",
   "signal_wiki_url": "https://www.sigidwiki.com/wiki/DominoEX",
   "sample_path": "samples/sigidwiki/DominoEX_16Bd.mp3",
   "signal_wiki_image": "samples/sigidwiki/images/DominoEX.png",
@@ -18,6 +18,16 @@
       "label": "DominoEX 16",
       "default": true,
       "patch": {}
+    },
+    {
+      "id": "16-rev",
+      "label": "DominoEX 16 (reverse polarity)",
+      "patch": {
+        "dominoex": {
+          "speed": 16,
+          "reverse": true
+        }
+      }
     },
     {
       "id": "8",

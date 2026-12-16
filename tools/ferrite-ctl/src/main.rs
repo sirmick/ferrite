@@ -165,6 +165,12 @@ enum Cmd {
         /// Only records at or after this Unix time, ms.
         #[arg(long)]
         since_ms: Option<u64>,
+        /// Exclusive lower bound from listen's decodes.since_seq.
+        #[arg(long)]
+        since_seq: Option<u64>,
+        /// Inclusive upper bound from listen's decodes.through_seq.
+        #[arg(long)]
+        through_seq: Option<u64>,
         /// Only records whose JSON contains this text (case-insensitive).
         #[arg(long)]
         query: Option<String>,
@@ -316,6 +322,9 @@ enum Cmd {
         width: Option<String>,
         #[arg(long)]
         secs: Option<f64>,
+        /// Replay matching HF presets on the same snapshot.
+        #[arg(long)]
+        try_decode: bool,
         /// Measure a kept snapshot instead of tuning.
         #[arg(long)]
         snapshot: Option<String>,
@@ -1299,6 +1308,8 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             kind,
             limit,
             since_ms,
+            since_seq,
+            through_seq,
             query,
         } => emit(
             &server
@@ -1306,7 +1317,8 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                     kind,
                     limit: Some(limit),
                     since_ms,
-                    since_seq: None,
+                    since_seq,
+                    through_seq,
                     query,
                 })
                 .await
@@ -1464,6 +1476,7 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             emit(&v, json)
         }
         Cmd::Inspect {
+            try_decode,
             freq,
             emitter,
             width,
@@ -1476,6 +1489,7 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
             use base64::Engine as _;
             let mut v = server
                 .inspect_op(mcp::InspectArgs {
+                    try_decode,
                     emitter_id: emitter,
                     freq_hz: freq.as_deref().map(parse_si).transpose()?,
                     width_hz: width.as_deref().map(parse_si).transpose()?,
@@ -1507,6 +1521,23 @@ async fn run(cmd: Cmd, server: &FerriteServer, json: bool) -> Result<()> {
                 );
             }
             print!("{}", v.get("text").and_then(Value::as_str).unwrap_or(""));
+            if let Some(attempts) = v["attempts"].as_array() {
+                if attempts.is_empty() {
+                    println!("No matching CW or RTTY candidate.");
+                }
+                for a in attempts {
+                    println!(
+                        "{} at {} Hz · {} · {:?}",
+                        a["preset"].as_str().unwrap_or("?"),
+                        a["freq_hz"],
+                        a["quality"]["evidence"].as_str().unwrap_or("error"),
+                        a["text"]
+                            .as_str()
+                            .or_else(|| a["error"].as_str())
+                            .unwrap_or("")
+                    );
+                }
+            }
             Ok(())
         }
         Cmd::ClearAi => emit(

@@ -377,6 +377,28 @@ async fn status(state: &AppState) -> Value {
         .unwrap_or_default();
     let window = session.as_ref().map(|s| (s.center_hz, USABLE_HALF_HZ));
     let mut out = summarize(active, session.as_ref(), window, &records);
+    out["health"] = if !active {
+        json!({"control":"inactive"})
+    } else if state.status().await != PipelineStatus::Running {
+        json!({"control":"stopped"})
+    } else {
+        state
+            .decoder_store()
+            .snapshot_kind("flowdiag")
+            .and_then(|k| k.current.into_values().next())
+            .filter(|r| r.epoch == state.epoch() && r.at_ms >= since)
+            .and_then(|r| {
+                let block = r.data["blocks"]
+                    .as_array()?
+                    .iter()
+                    .find(|b| b["type_name"] == "P25Trunk")?;
+                follower_health(
+                    &block["health"],
+                    crate::decoder_store::now_ms().saturating_sub(r.at_ms),
+                )
+            })
+            .unwrap_or_else(|| json!({"control":"pending"}))
+    };
     // The control channel on the air — the follower may have hunted off
     // the one it started on.
     if let Some(f) = out["system"]["freq_hz"].as_f64() {
@@ -386,6 +408,9 @@ async fn status(state: &AppState) -> Value {
     // control channel announces (CC frequencies repeat across a
     // statewide system's sites, so not the one found by frequency).
     let site = out["system"]["site_name"].clone();
+    if let Some(cc) = out["health"]["cc_hz"].as_f64() {
+        out["cc_hz"] = json!(cc);
+    }
     out["directory"] = session
         .as_ref()
         .and_then(|s| crate::trs::directory().and_then(|d| d.by_cc(s.cc_hz)))
@@ -394,6 +419,49 @@ async fn status(state: &AppState) -> Value {
             |(sys, _)| json!({"system": sys.sid, "site": site}),
         );
     out
+}
+
+/// Keep operational counters separate from call details. A stale health
+/// record is not evidence that the receiver is still synchronized.
+fn follower_health(h: &Value, age_ms: u64) -> Option<Value> {
+    let control = h.get("control")?.as_str()?;
+    if age_ms > 5000 {
+        return Some(json!({"control":"stale","age_ms":age_ms}));
+    }
+    let alive = h["helpers_alive"].as_u64()?;
+    let carriers = h["carriers"].as_u64()?;
+    let workers = if h["voice_enabled"] == false {
+        "disabled"
+    } else if carriers == 0 {
+        "idle"
+    } else if alive < carriers {
+        "degraded"
+    } else {
+        "running"
+    };
+    let mut out = json!({"control":control,"age_ms":age_ms,"workers":workers});
+    for key in [
+        "cc_hz",
+        "last_valid_age_s",
+        "syncs_cum",
+        "tsbk_ok_cum",
+        "tsbk_bad_cum",
+        "cc_hunts_cum",
+        "voice_enabled",
+        "carriers",
+        "helpers_alive",
+        "calls_cum",
+        "calls_followed_cum",
+        "skipped_enc_cum",
+        "skipped_busy_cum",
+        "skipped_window_cum",
+        "dropped_enc_cum",
+        "tap_dropped_cum",
+        "voice_samples_cum",
+    ] {
+        out[key] = h[key].clone();
+    }
+    Some(out)
 }
 
 /// Pure fold of `trunk` records into the status payload.
@@ -480,6 +548,20 @@ fn summarize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_distinguishes_quiet_from_failed_and_stale() {
+        let mut h = json!({"control":"locked","voice_enabled":true,"carriers":0,"helpers_alive":0,"skipped_busy_cum":4});
+        assert_eq!(follower_health(&h, 1).unwrap()["workers"], "idle");
+        h["carriers"] = json!(1);
+        let v = follower_health(&h, 1).unwrap();
+        assert_eq!(v["workers"], "degraded");
+        assert_eq!(v["skipped_busy_cum"], 4);
+        h["voice_enabled"] = json!(false);
+        assert_eq!(follower_health(&h, 1).unwrap()["workers"], "disabled");
+        assert_eq!(follower_health(&h, 6000).unwrap()["control"], "stale");
+        assert!(follower_health(&Value::Null, 0).is_none());
+    }
 
     #[test]
     fn a_site_window_holds_its_control_channels_and_most_voice_channels() {

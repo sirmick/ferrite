@@ -85,6 +85,10 @@ export function journalLine(kind: string, data: unknown): string {
   const d = data && typeof data === 'object' && !Array.isArray(data) ? (data as Rec) : null;
   if (!d) return typeof data === 'string' ? data : JSON.stringify(data);
   switch (kind) {
+    case 'dtmf':
+      return typeof d.digit === 'string' && typeof d.duration_ms === 'number'
+        ? `Key ${d.digit} · ${d.duration_ms} ms`
+        : JSON.stringify(d);
     case 'pager':
       return pagerLine(d);
     case 'eas':

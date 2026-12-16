@@ -1,0 +1,6 @@
+{
+  "center_freq_hz": 7069997.25,
+  "sample_rate_hz": 8000,
+  "start_unix_ms": 1797212204467,
+  "format": "wav-pcm-s16-iq"
+}

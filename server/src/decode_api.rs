@@ -108,7 +108,8 @@ pub struct DecodeReq {
 struct Collector(Mutex<Vec<(String, Value)>>);
 
 impl DecoderSink for Collector {
-    fn emit(&self, kind: &str, data: Value) {
+    fn emit(&self, kind: &str, mut data: Value) {
+        crate::decoder_store::annotate_speech(kind, &mut data);
         if let Ok(mut v) = self.0.lock() {
             v.push((kind.to_string(), data));
         }
@@ -167,7 +168,39 @@ fn read_sidecar(path: &Path) -> Option<(f64, f64, Option<f64>)> {
     ))
 }
 
-async fn recording(state: &AppState, req: &DecodeReq) -> Result<Recording, AppError> {
+fn replay_metadata(path: &Path, slotted: bool) -> Result<(f64, f64, Option<f64>), String> {
+    let mut issues = Vec::new();
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+    {
+        let wav = std::fs::File::open(path)
+            .map_err(anyhow::Error::from)
+            .and_then(|mut f| ferrite_blocks::wav::parse_wav_header(&mut f));
+        match wav {
+            Ok(w) if w.channels == 2 && w.bits_per_sample == 16 && w.format_tag == ferrite_blocks::wav::WAVE_FORMAT_PCM => {}
+            Ok(_) => issues.push("WAV must be stereo PCM16 IQ (left I, right Q). For mono 12 kHz FT audio use decode-ft8-wav".to_string()),
+            Err(e) => issues.push(format!("WAV header: {e:#}")),
+        }
+    }
+    let metadata = read_sidecar(path);
+    if metadata.is_none() {
+        issues.push("Provide a sibling .json with center_freq_hz and sample_rate_hz".into());
+    }
+    if slotted && metadata.and_then(|m| m.2).is_none() {
+        issues.push("UTC slots require start_unix_ms in the recording metadata".into());
+    }
+    if !issues.is_empty() {
+        return Err(issues.join(". "));
+    }
+    metadata.ok_or_else(|| "missing recording metadata".into())
+}
+
+async fn recording(
+    state: &AppState,
+    req: &DecodeReq,
+    slotted: bool,
+) -> Result<Recording, AppError> {
     if let Some(id) = &req.snapshot {
         let (info, path) = state.snapshot_for(Some(id), None).await?;
         return Ok(Recording {
@@ -193,12 +226,8 @@ async fn recording(state: &AppState, req: &DecodeReq) -> Result<Recording, AppEr
             "path must be under the captures directory, tests/modes or /tmp/ferrite-captures",
         ));
     }
-    let (center_hz, rate_hz, start_ms) = read_sidecar(&path).ok_or_else(|| {
-        AppError::bad_request(
-            "DECODE_REJECTED",
-            "no sidecar .json with center_freq_hz / sample_rate_hz next to the capture",
-        )
-    })?;
+    let (center_hz, rate_hz, start_ms) =
+        replay_metadata(&path, slotted).map_err(|e| AppError::bad_request("DECODE_REJECTED", e))?;
     Ok(Recording {
         label: path.display().to_string(),
         path,
@@ -443,8 +472,11 @@ async fn run_in_child(
         Some(p) => PathBuf::from(p),
         None => std::env::current_exe().context("locating ferrited")?,
     };
+    // Multiple trials of the same snapshot can start in one millisecond.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let job = std::env::temp_dir().join(format!(
-        "ferrite-decode-{}-{}.json",
+        "ferrite-decode-{}-{}-{}.json",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::process::id(),
         crate::capture::now_ms()
     ));
@@ -493,7 +525,6 @@ pub async fn post_decode(
         .get("x-ferrite-via")
         .and_then(|v| v.to_str().ok())
         .map_or_else(|| "ui".to_string(), str::to_string);
-    let rec = recording(&state, &req).await?;
     let raw = state
         .read_preset_doc(&req.preset)
         .await
@@ -506,6 +537,11 @@ pub async fn post_decode(
             "that's the spectrum analyzer, not a decoder",
         ));
     }
+    let slotted = preset
+        .blocks
+        .values()
+        .any(|b| SLOT_BLOCKS.contains(&b.type_name.as_str()));
+    let rec = recording(&state, &req, slotted).await?;
     let in_child = preset
         .blocks
         .values()
@@ -604,6 +640,59 @@ pub async fn post_decode(
 mod tests {
     use super::*;
 
+    #[test]
+    fn dtmf_preset_decodes_narrow_fm_in_order() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("tones.cf32");
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        let mut phase = 0.0_f64;
+        let rate = 50_000.0;
+        let tau = std::f64::consts::TAU;
+        // Four independent row/column pairs with release gaps, plus a
+        // lone tone that must never become a digit.
+        for (row, col) in [
+            (697., 1209.),
+            (770., 1336.),
+            (852., 1477.),
+            (941., 1477.),
+            (770., 0.),
+        ] {
+            for i in 0..20_000 {
+                let t = f64::from(i) / rate;
+                if (0.08..0.32).contains(&t) {
+                    phase += tau * 1350.0 * ((tau * row * t).sin() + (tau * col * t).sin()) / rate;
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                for sample in [phase.cos() as f32, phase.sin() as f32] {
+                    file.write_all(&sample.to_le_bytes()).unwrap();
+                }
+            }
+        }
+        file.flush().unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../flowgraphs");
+        let preset = crate::app_state::resolve_preset_doc(&dir, "dtmf").unwrap();
+        let rec = Recording {
+            path,
+            label: "synthetic FM".into(),
+            center_hz: 146_000_000.0,
+            rate_hz: rate,
+            start_ms: None,
+        };
+        let doc = offline_doc(&preset, &rec, rec.center_hz, false).unwrap();
+        let run = run_offline(&doc, rate, 20.0, DRAIN_AFTER_EOF).unwrap();
+        let digits: String = run
+            .records
+            .iter()
+            .filter(|(k, _)| k == "dtmf")
+            .map(|(_, v)| {
+                assert!((200..=275).contains(&v["duration_ms"].as_u64().unwrap()));
+                v["digit"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(digits, "159#");
+    }
+
     /// The shipped dsd-fme preset recomposed for a recording: the file
     /// source stands in for the radio, the channelizer is aimed at the
     /// requested channel, and the audio chain is gone.
@@ -658,6 +747,26 @@ mod tests {
 
     /// `capture iq` stems (`iq-<unix_ms>-<freq>mhz`) date a sidecar that
     /// predates `start_unix_ms`.
+    #[test]
+    fn mono_without_metadata_reports_all_prerequisites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mono.wav");
+        let mut file = std::fs::File::create(&path).unwrap();
+        ferrite_blocks::wav::write_pcm_s16_stub_header(&mut file, 12000.0, 1).unwrap();
+        let err = replay_metadata(&path, true).unwrap_err();
+        for part in [
+            "stereo PCM16",
+            "center_freq_hz",
+            "sample_rate_hz",
+            "start_unix_ms",
+        ] {
+            assert!(err.contains(part), "{err}");
+        }
+        assert!(!replay_metadata(&path, false)
+            .unwrap_err()
+            .contains("start_unix_ms"));
+    }
+
     #[test]
     fn sidecar_start_falls_back_to_the_capture_stem() {
         let dir = std::env::temp_dir().join(format!("ferrite-decode-test-{}", std::process::id()));
