@@ -99,3 +99,37 @@ python3 -B -m unittest discover -s tools/discovery
 
 Ignore rules suppress follow-ups and ranked listings. Observations remain
 available for audit via SQLite or the explicit hourly query.
+
+## Longer HF keyboard windows
+
+The optional keyboard worker uses the same dedicated receiver context.
+Run it separately from the six-band worker. It requires NumPy and SciPy.
+It takes a 90-second recording every ten minutes and checks for a
+pre-existing daemon before each round. The receiver runs on devel.
+Set an explicit end time with UTC offset, within the next 24 hours.
+
+```sh
+source soapysdr/env.sh
+python3 -Bu tools/discovery/keyboard.py --until "$until_time"
+```
+
+It borrows the 240 kS/s IQ tap before demodulation in the WBFM graph.
+The recorded interval covers several amateur keyboard windows at once.
+It stops the pipeline, extracts 8 kS/s stereo IQ and looks for a strong
+31.25 Hz symbol clock with a carrier after squaring, alternating
+170 Hz tone pairs or sustained multitone groups. It tries matching
+presets on 32-second excerpts. A spectral match or returned text is
+unverified. Short, weak or off-center transmissions can be missed.
+
+The station uses longwire C at 35 dB. The local-time rotation is
+40/80/40 m at night and 20/40/20/15 m from 07:00 to 18:00 Pacific.
+The default output is the private `keyboard` subdirectory of the
+discovery root. Each listen adds up to 11.6 MB of IQ plus metadata and
+trial text in `windows.jsonl`. The temporary full span is discarded.
+There is no automatic deletion of the saved slices. Budget up to
+1.7 GB per 24 hours. A file named `stop` in the keyboard directory
+prevents further rounds. This worker does not restart on reboot.
+
+Run `python3 -B -m unittest discover -s tools/discovery` from the
+checkout to exercise the detectors against reference signals, the
+San Jose CQ when present, and a negative noise control.
