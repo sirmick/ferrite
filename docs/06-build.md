@@ -192,6 +192,14 @@ from the root and retry. This is the dependency setup step in `./build.sh`.
 Likely culprits: another `ferrited`, `rtl_test`, or the kernel
 `dvb_usb_rtl28xxu` driver. `lsof /dev/bus/usb/...` and `lsmod | grep dvb`.
 
+**No audio with `WireTypeMatch` on `__bridge_rx_<id>.out`** — the browser
+graph failed to start. If a stale WASM registry lacks a newly added
+source block, the graph splitter can select an `IqF32` bridge for a
+port that expects `RealF32`. After block changes, before debugging
+audio, run `pnpm --filter @ferrite/web wasm:build` for Vite or
+`pnpm --filter @ferrite/web build` for static files, then reload the
+page. If the error persists, compare the connected port types.
+
 **`crossOriginIsolated === false` / no audio** — COOP/COEP missing on a
 response. Check the browser network tab; both headers must be on the
 HTML response and on every asset.
