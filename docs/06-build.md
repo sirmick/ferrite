@@ -64,8 +64,13 @@ Native build (used by `ferrited`) is the default; the WASM facade
 
 ## WASM build pipeline
 
-Run `pnpm --filter @ferrite/web wasm:build` before web checks on a
-fresh checkout and after changes to shared Rust or native decoder code.
+On a fresh checkout, follow the [prerequisites](#prerequisites), then run
+`pnpm install --frozen-lockfile` and `./build.sh` from the repository root.
+The bootstrap step supplies the Sherpa source and model. Without either,
+the standalone WASM build can skip Sherpa and still exit successfully.
+
+After subsequent changes to shared Rust or native decoder code, run
+`pnpm --filter @ferrite/web wasm:build` before web checks.
 The [web scripts](../web/package.json) build the blocks and runtime with
 wasm-pack, then fldigi, the vocoder and Sherpa with Emscripten.
 `./run.sh` checks for the two Rust WASM files and `target/release/ferrited`
