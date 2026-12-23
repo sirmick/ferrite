@@ -16,3 +16,6 @@
   Check existing activity before retuning a shared receiver. Keep private
   traffic, device identifiers and local configuration out of fixtures
   and reports. Follow the [sample provenance rules](samples/README.md).
+- Keep session mirroring off by default. For an authorized AI panel test,
+  use [synthetic messages](tools/ferrite-ai/README.md#mirroring-a-coding-session)
+  with the CLI or MCP tool. The panel can persist shared content.

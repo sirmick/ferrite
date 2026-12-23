@@ -115,13 +115,29 @@ with one cheap real turn; `npm test` covers the pure parts.
 
 ### Mirroring a coding session
 
-`.claude/settings.json` wires Claude Code hooks to
-`scripts/ai-chat-mirror.sh`, which posts that session's prompts, tool
-calls and replies onto the same bus (`ferrite-ctl chat-post`). It is
-**off unless** `FERRITE_AI_MIRROR=1` is in Claude Code's environment
-(e.g. `"env": {"FERRITE_AI_MIRROR": "1"}` in
-`.claude/settings.local.json`), so ordinary coding sessions in this
-repo stay out of the radio AI's transcript.
+Any client can post a selected message with `ferrite-ctl chat-post` or the
+`chat_post` MCP tool. Check the target daemon first. Every connected AI panel
+can display these records, and a daemon with a state directory saves them.
+Only share approved, sanitized content. Keep credentials, private prompts
+and raw tool output out of the transcript.
+
+For a disposable local daemon, run these examples from the repository root.
+Use the same session for related turns and set the source to identify the
+client. Without it the CLI labels messages `claude-code`.
+
+```sh
+target/release/ferrite-ctl chat-post user 'Synthetic check' --session guide-demo --source example
+target/release/ferrite-ctl chat-post assistant 'Check complete' --session guide-demo --source example
+```
+
+The assistant message closes the turn. The `tool` role accepts
+`--tool-name`, `--tool-input` and `--tool-result`. See the
+[session bus](../../docs/02-protocol.md#event-plane-mqtt) for event types.
+
+The optional [Claude Code adapter](../../scripts/ai-chat-mirror.sh) also
+requires local hook registration and `FERRITE_AI_MIRROR=1`. It forwards
+prompts, replies and tool details automatically. Leave it off for ordinary
+development. The CLI and MCP examples work without hooks.
 
 ## Modes
 
