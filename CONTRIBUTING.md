@@ -53,21 +53,31 @@ If the hook blocks a commit, fix the issue and re-commit. Never use
 `--no-verify` to bypass it; that turns a five-second feedback loop into
 a seven-minute CI round trip for everyone downstream.
 
-## CI gates
+## Local checks
 
-Two workflows run on every push to `main` and every PR:
+After [building](README.md#build-and-run), run
+[`./scripts/ci-local.sh`](scripts/ci-local.sh) for the local suite.
+Pass step names for a shorter loop. Check that each requested step
+actually ran in the console output. Logs go to `.run/ci-<step>.log`.
 
-- **`rust`** (`.github/workflows/rust.yml`) — `cargo fmt --check`,
-  `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace --all-targets`, plus a wasm32 build to
-  catch dual-compile regressions in `ferrite-blocks`.
-- **`pnpm`** (`.github/workflows/web.yml`) — `pnpm install
-  --frozen-lockfile`, then `pnpm -r lint/check/test` across every
-  workspace package.
+| Change | Focused check |
+| --- | --- |
+| Native Rust | `./scripts/ci-local.sh fmt clippy test` |
+| DSP shared with the browser | `./scripts/ci-local.sh release wasmcheck wasmbuild web` |
+| Web only, with current WASM artifacts | `./scripts/ci-local.sh web` |
+| Decoder replay, one example | `FERRITE_FIXTURES=ft8-ft8 ./scripts/ci-local.sh fixtures` |
 
-If both are green locally (and the pre-commit hook passed), CI is
-almost always green too. Playwright E2E and the SAB stress test land
-in Phase B/D workflows as those features arrive.
+For replay, fetch the [fixture](README.md#decode-a-recording) first.
+Check the `replayed:` line in `.run/ci-fixtures.log` for the selected
+directory name. Missing files and Git LFS pointers are skipped. Voice
+fixtures also require the Sherpa sidecar. See the
+[mode proof format](tests/modes/README.md) for expectations and capture rules.
+
+The hosted [Rust](.github/workflows/rust.yml) and
+[web](.github/workflows/web.yml) jobs use different coverage from the
+local script. In particular, the web job checks generated artifacts and
+runs workspace lint and type checks. The [analysis job](.github/workflows/analysis.yml)
+checks the Python implementation against shared reference data.
 
 ## Pull requests
 
@@ -86,16 +96,24 @@ implementations? Are new files in the right workspace?
 
 ## Adding a new block
 
-A DSP block is a folder in `packages/flowgraph-blocks/src/blocks/`
-with a fixed contract (`spec.json`, `block.ts`, `index.ts`, `README.md`).
-[`src/blocks/decimator/`](packages/flowgraph-blocks/src/blocks/decimator/)
-is a working example. Rust-backed blocks additionally live
-under `blocks/src/`; the `#[ferrite_block]` proc macro (commit #33)
-will generate `spec.json` from the Rust side once it lands.
+Follow [Decimator](blocks/src/decimator.rs) for a Rust block. Expose
+the module in [lib.rs](blocks/src/lib.rs), use `#[ferrite_blocks_macros::ferrite_block]`
+and check the [registry tests](blocks/src/registry.rs), including the
+required [block notes](docs/13-ai-notes-migration.md). Keep the registered name and ports consistent
+with the presets in [flowgraphs/](flowgraphs/).
 
-See [`docs/03-blocks.md`](docs/03-blocks.md) for the full contract and
-[`docs/04-flowgraphs.md`](docs/04-flowgraphs.md) for how blocks compose
-into a flowgraph.
+Test for two common failures in `process` implementations.
+
+- A [ring write](runtime/src/typed_ring.rs) can expose only a short
+  contiguous tail even when the ring has plenty of free space. Waiting
+  for a full batch can stall audio permanently. Preserve partial work
+  across calls and report the exact samples consumed and produced.
+  Test a short destination and a full one with the same input, as in
+  [RealF32Resamp](blocks/src/real_resamp.rs).
+- Keep writes and state changes outside `debug_assert!` and
+  `debug_assert_eq!`. A write inside an assertion once disappeared in
+  release builds. Execute the write first, then assert on the result
+  and test observable output in release mode.
 
 ## Adding a test IQ sample
 
